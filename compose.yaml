@@ -3,9 +3,6 @@ services:
   zenohd:
     image: eclipse/zenoh:1.10.2
     command: ["--rest-http-port", "8000"]
-    ports:
-      - "127.0.0.1:7447:7447"
-      - "127.0.0.1:8000:8000"
   provider:
     build: ./provider
     environment:
@@ -24,6 +21,7 @@ services:
       dockerfile: tests/Dockerfile
     environment:
       SCENARIO: ${SCENARIO:-normal}
+      SPEED: ${SPEED:-10}
       ZENOH_CONNECT: ${ZENOH_CONNECT:-tcp/zenohd:7447}
     volumes:
       - ./data:/data:ro

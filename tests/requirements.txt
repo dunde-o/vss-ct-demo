@@ -2,3 +2,9 @@
 eclipse-zenoh==1.10.2
 # 단위 테스트
 pytest==9.2.0
+
+# 간접 의존성(pip freeze, 재현용 고정)
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0
