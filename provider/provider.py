@@ -38,27 +38,36 @@ def wait_until(deadline):
 
 def replay(session, frames, mapper, speed):
     published = dict.fromkeys(mapper.definitions, 0)
-    first_ts = last_ts = None
+    recording_start = recording_end = first_ts = last_ts = None
     bad_format_pending = mapper.scenario in ("bad_format", "combined")
     started = time.monotonic()
     for frame in frames:
         ts = frame.timestamp
-        if first_ts is None:
-            first_ts = ts
+        if recording_start is None:
+            recording_start = ts
         # 첫 프레임 기준으로 예약해 sleep과 프레임 처리 비용이 쌓이지 않게 한다.
-        if bad_format_pending and ts >= first_ts + 30:
+        if bad_format_pending and ts >= recording_start + 30:
             wait_until(started + 30 / speed)
-            put_bad_format(session, first_ts + 30)
+            put_bad_format(session, recording_start + 30)
             bad_format_pending = False
-        wait_until(started + (ts - first_ts) / speed)
-        for sample in mapper.samples(frame, first_ts):
+        wait_until(started + (ts - recording_start) / speed)
+        for sample in mapper.samples(frame, recording_start):
             path = sample["path"]
             put_json(session, path.replace(".", "/"), sample)
             published[path] += 1
-        last_ts = ts
-    if last_ts is None:
+            sample_ts = sample["ts"]
+            if first_ts is None:
+                first_ts = last_ts = sample_ts
+            else:
+                last_ts = max(last_ts, sample_ts)
+        recording_end = ts
+    if recording_end is None:
         raise ValueError("재생할 CAN 프레임이 없습니다.")
-    put_json(session, "ct/control/end", {"published": published, "last_ts": last_ts})
+    put_json(session, "ct/control/end", {
+        "published": published,
+        "first_ts": first_ts,
+        "last_ts": last_ts if last_ts is not None else recording_end,
+    })
     time.sleep(0.5)
     logging.info("발행 완료: %s", json.dumps(published, ensure_ascii=False))
 

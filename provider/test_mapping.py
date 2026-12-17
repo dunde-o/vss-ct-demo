@@ -1,9 +1,13 @@
 """실제 CAN 표본과 합성 시각으로 변환, 주기, 결함 경계를 검사한다."""
 
+from collections import Counter
+import json
+
 import can
 import pytest
 
-from mapping import SIGNAL_PATHS, FrameMapper, load_dbc, load_definitions
+from mapping import DATA_DIR, SIGNAL_PATHS, FrameMapper, load_dbc, load_definitions
+from provider import replay
 
 SPEED, POWER, GEAR, PARK, UNIT = SIGNAL_PATHS
 SPEED_FRAME = "257#03E9564822010000"
@@ -137,3 +141,67 @@ def test_combined_motor_drop_boundary(dbc, definitions):
     assert values(mapper, power_frame, 40.0) == {}
     assert values(mapper, power_frame, 40.1) == {}
     assert values(mapper, SPEED_FRAME, 40.0)[SPEED] == 72.0
+
+
+def test_heavy_noise_injection_counts(dbc, definitions):
+    def replay_samples(scenario):
+        mapper = FrameMapper(dbc, definitions, scenario)
+        with can.CanutilsLogReader(DATA_DIR / "candump-60s.log") as frames:
+            for can_frame in frames:
+                yield from mapper.samples(can_frame, FIRST_TS)
+
+    changes = Counter()
+    for baseline, noisy in zip(replay_samples("normal"), replay_samples("noise_heavy"), strict=True):
+        assert (baseline["path"], baseline["ts"]) == (noisy["path"], noisy["ts"])
+        if noisy["value"] != baseline["value"]:
+            changes[noisy["path"]] += 1
+    assert changes == {SPEED: 17, POWER: 14}
+
+
+class RecordingSession:
+    """재생 중 put에 전달된 키와 원문을 기록한다."""
+
+    def __init__(self):
+        self.calls = []
+
+    def put(self, key, payload, **_options):
+        self.calls.append((key, payload))
+
+
+def captured_replay(dbc, definitions, scenario):
+    session = RecordingSession()
+    mapper = FrameMapper(dbc, definitions, scenario)
+    with can.CanutilsLogReader(DATA_DIR / "candump-60s.log") as frames:
+        replay(session, frames, mapper, speed=1e9)
+    end_key, end_payload = session.calls[-1]
+    assert end_key == "ct/control/end"
+    end = json.loads(end_payload)
+    assert set(end) == {"published", "first_ts", "last_ts"}
+    return session.calls[:-1], end
+
+
+def test_replay_noise_uses_published_timestamps(dbc, definitions):
+    calls, end = captured_replay(dbc, definitions, "noise")
+    timestamps = [json.loads(payload)["ts"] for _, payload in calls]
+
+    assert end["first_ts"] == timestamps[0]
+    assert end["last_ts"] == max(timestamps)
+
+
+def test_replay_bad_format_counts_only_normal_publications(dbc, definitions):
+    calls, end = captured_replay(dbc, definitions, "bad_format")
+    counts = Counter()
+    for key, raw in calls:
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(payload, dict) or not {"path", "value", "ts"} <= payload.keys():
+            continue
+        path = payload["path"]
+        if path in definitions and key == path.replace(".", "/"):
+            counts[path] += 1
+
+    assert counts.keys() == definitions.keys()
+    assert len(calls) - counts.total() == 5
+    assert end["published"] == dict(counts)

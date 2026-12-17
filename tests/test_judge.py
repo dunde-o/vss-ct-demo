@@ -124,3 +124,74 @@ def test_malformed_messages_do_not_count_as_samples(definitions, messages):
         "깨진 메시지 5개", "JSON 파싱 오류", "누락 키 ts", "누락 키 value",
         "Zenoh 키와 path 불일치", "JSON 객체 아님",
     ))
+
+
+def speed_report(definitions, offsets, last_offset, sent=None):
+    key = SPEED_PATH.replace(".", "/")
+    samples = [
+        (key, {"path": SPEED_PATH, "value": 72.0, "ts": FIRST_TS + offset})
+        for offset in offsets
+    ]
+    counts = {SPEED_PATH: len(samples) if sent is None else sent}
+    end = {
+        "first_ts": FIRST_TS,
+        "last_ts": FIRST_TS + last_offset,
+        "published": counts,
+    }
+    report, _ = build_report("test", samples, end, {SPEED_PATH: definitions[SPEED_PATH]}, {})
+    return {check["name"]: check for check in report["checks"]}
+
+
+@pytest.mark.parametrize(("gap", "expected"), [(0.3, "pass"), (0.300002, "fail")])
+def test_midstream_interval_boundary(definitions, gap, expected):
+    checks = speed_report(definitions, [0, gap, 0.5], 0.5)
+    assert checks["interval"]["verdict"] == expected
+
+
+@pytest.mark.parametrize(("gap", "expected"), [(0.3, "pass"), (0.300002, "fail")])
+def test_last_sample_interval_boundary(definitions, gap, expected):
+    checks = speed_report(definitions, [0, 0.1, 0.2], 0.2 + gap)
+    assert checks["interval"]["verdict"] == expected
+
+
+@pytest.mark.parametrize(("gap", "expected"), [(0.3, "pass"), (0.300002, "fail")])
+def test_first_sample_interval_boundary(definitions, gap, expected):
+    checks = speed_report(definitions, [gap, gap + 0.1], gap + 0.1)
+    assert checks["interval"]["verdict"] == expected
+
+
+@pytest.mark.parametrize(("sent", "expected"), [(4, "pass"), (5, "fail")])
+def test_arrival_counts(definitions, sent, expected):
+    checks = speed_report(definitions, [0, 0.1, 0.3, 0.4], 0.4, sent)
+    assert checks["arrival"]["verdict"] == expected
+    assert checks["interval"]["verdict"] == "pass"
+    if expected == "fail":
+        assert checks["arrival"]["failed_signals"] == [SPEED_PATH]
+        assert checks["arrival"]["reason"] == f"{SPEED_PATH} 보냄 5, 받음 4"
+
+
+def test_first_twenty_seconds_of_speed_missing(definitions):
+    offsets = [index / 10 for index in range(200, 601)]
+    checks = speed_report(definitions, offsets, 60)
+    assert checks["arrival"]["verdict"] == "pass"
+    assert checks["interval"]["verdict"] == "fail"
+    assert checks["interval"]["failed_signals"] == [SPEED_PATH]
+    assert "첫 표본 20초 늦음" in checks["interval"]["reason"]
+
+
+def test_undefined_path_is_malformed(definitions, messages):
+    messages.append(("Vehicle/SpeedX", {"path": "Vehicle.SpeedX", "value": 99.0, "ts": FIRST_TS}))
+    counts = dict.fromkeys(SIGNAL_PATHS, 11)
+    end = {
+        "first_ts": FIRST_TS,
+        "last_ts": FIRST_TS + 1,
+        "published": counts,
+    }
+    report, signals = build_report("test", messages, end, definitions, {})
+    assert report["malformed"] == 1
+    assert "Vehicle.SpeedX" not in signals
+    assert report["received"] == counts
+    assert {check["name"]: check["verdict"] for check in report["checks"]} == dict(
+        arrival="pass", range="pass", interval="pass", format="fail"
+    )
+    assert "정의에 없는 경로" in report["checks"][-1]["reason"]

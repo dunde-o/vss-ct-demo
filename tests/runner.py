@@ -13,6 +13,8 @@ from mapping import load_definitions, load_scenarios
 
 READY_FILE = Path("/tmp/ready")
 SIGNALS_LIMIT_BYTES = 200_000
+RECORDING_SECONDS = 60
+TIMEOUT_MARGIN_SECONDS = 30
 
 
 def _reject_constant(token):
@@ -23,10 +25,10 @@ def _payload(sample):
     return json.loads(sample.payload.to_bytes(), parse_constant=_reject_constant)
 
 
-def receive(signals, control):
+def receive(signals, control, speed):
     messages = []
     end = None
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + RECORDING_SECONDS / speed + TIMEOUT_MARGIN_SECONDS
     READY_FILE.touch()
     while time.monotonic() < deadline:
         if end is None and (event := control.try_recv()) is not None:
@@ -35,8 +37,9 @@ def receive(signals, control):
                 not isinstance(end, dict)
                 or not isinstance(end.get("published"), dict)
                 or not is_finite_number(end.get("last_ts"))
+                or (end.get("first_ts") is not None and not is_finite_number(end["first_ts"]))
             ):
-                raise ValueError("종료 표식의 published 또는 last_ts 형식이 잘못됐습니다.")
+                raise ValueError("종료 표식의 시각 또는 발행 개수 형식이 잘못됐습니다.")
             deadline = time.monotonic() + 1
 
         sample = signals.try_recv()
@@ -79,6 +82,9 @@ def main():
     scenario = os.environ.get("SCENARIO", "normal")
     if scenario not in load_scenarios():
         raise SystemExit(f"알 수 없는 SCENARIO: {scenario}")
+    speed = float(os.environ.get("SPEED", "10"))
+    if not is_finite_number(speed) or speed <= 0:
+        raise SystemExit("SPEED는 유한한 양수여야 합니다.")
     definitions = load_definitions()
     project_ranges = json.loads(Path("expectations.json").read_text(encoding="utf-8"))["signals"]
     endpoint = os.environ.get("ZENOH_CONNECT", "tcp/zenohd:7447")
@@ -90,7 +96,7 @@ def main():
     with zenoh.open(config) as session:
         signals = session.declare_subscriber("Vehicle/**")
         control = session.declare_subscriber("ct/control/end")
-        messages, end = receive(signals, control)
+        messages, end = receive(signals, control, speed)
 
     report, grouped = build_report(scenario, messages, end, definitions, project_ranges)
     output = Path("/out") / scenario

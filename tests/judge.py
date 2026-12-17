@@ -1,11 +1,12 @@
 """받은 신호와 종료 표식으로 네 검사를 순수 함수에서 판정한다."""
+# 처음·중간·끝의 시각 차이는 초 단위 소수점 여섯 자리로 반올림한 뒤 허용치와 비교한다.
 
 from collections import Counter
 import math
 
 CHECK_NAMES = ("arrival", "range", "interval", "format")
 TYPE_LIMITS = {"int8": (-128, 127), "int16": (-32768, 32767)}
-TIMEOUT_REASON = "종료 표식 없음(60초 타임아웃)"
+TIMEOUT_REASON = "종료 표식 없음(수신 타임아웃)"
 INVALID_JSON = object()
 
 
@@ -13,7 +14,7 @@ def is_finite_number(value):
     return type(value) is int or (type(value) is float and math.isfinite(value))
 
 
-def _format_error(key, payload):
+def _format_error(key, payload, definitions):
     if payload is INVALID_JSON:
         return "JSON 파싱 오류"
     if not isinstance(payload, dict):
@@ -24,6 +25,8 @@ def _format_error(key, payload):
     path = payload["path"]
     if not isinstance(path, str) or key != path.replace(".", "/"):
         return "Zenoh 키와 path 불일치"
+    if path not in definitions:
+        return "정의에 없는 경로"
     if not is_finite_number(payload["ts"]):
         return "ts 형식 오류"
     return ""
@@ -33,11 +36,11 @@ def _group_samples(messages, definitions):
     signals = {path: [] for path in definitions}
     malformed = []
     for key, payload in messages:
-        reason = _format_error(key, payload)
+        reason = _format_error(key, payload, definitions)
         if reason:
             malformed.append((key, reason))
             continue
-        signals.setdefault(payload["path"], []).append([payload["ts"], payload["value"]])
+        signals[payload["path"]].append([payload["ts"], payload["value"]])
     for samples in signals.values():
         samples.sort(key=lambda sample: sample[0])
     return signals, malformed
@@ -83,11 +86,16 @@ def judge(messages, end, definitions, project_ranges):
 
 def build_report(scenario, messages, end, definitions, project_ranges):
     signals, malformed = _group_samples(messages, definitions)
+    marker = end or {}
+    published = marker.get("published", {})
+    received = {path: len(samples) for path, samples in signals.items()}
     report = {
         "scenario": scenario,
-        "published": end["published"] if end is not None else {},
-        "received": {path: len(samples) for path, samples in signals.items()},
+        "published": published,
+        "received": received,
         "malformed": len(malformed),
+        "first_ts": marker.get("first_ts"),
+        "last_ts": marker.get("last_ts"),
         "checks": _judge_samples(signals, malformed, end, definitions, project_ranges),
     }
     return report, signals
@@ -101,14 +109,22 @@ def _judge_samples(signals, malformed, end, definitions, project_ranges):
             for name in CHECK_NAMES
         ]
 
-    first_ts = min((samples[0][0] for samples in signals.values() if samples), default=0)
+    first_ts = end.get("first_ts")
+    origin = first_ts if first_ts is not None else min(
+        samples[0][0] for samples in signals.values() if samples
+    )
+    published = end.get("published", {})
     arrival_failures = {}
     range_failures = {}
     interval_failures = {}
     for path, definition in definitions.items():
         samples = signals[path]
-        if not samples:
+        sent = published.get(path, 0)
+        if len(samples) < sent:
+            arrival_failures[path] = f"보냄 {sent}, 받음 {len(samples)}"
+        elif not samples:
             arrival_failures[path] = "표본 없음"
+        if not samples:
             continue
 
         for _, value in samples:
@@ -122,9 +138,12 @@ def _judge_samples(signals, malformed, end, definitions, project_ranges):
             (round(right[0] - left[0], 6) for left, right in zip(samples, samples[1:])),
             default=0,
         )
+        head_gap = round(samples[0][0] - first_ts, 6) if first_ts is not None else 0
         tail_gap = round(end["last_ts"] - samples[-1][0], 6)
-        if tail_gap > limit:
-            last_offset = samples[-1][0] - first_ts
+        if head_gap > limit:
+            interval_failures[path] = f"첫 표본 {head_gap:.6g}초 늦음, 기준 {limit:.6g}초 초과"
+        elif tail_gap > limit:
+            last_offset = samples[-1][0] - origin
             interval_failures[path] = (
                 f"마지막 표본 {last_offset:.1f}초, 종료보다 {tail_gap:.1f}초 이르게 끊김"
             )
