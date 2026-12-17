@@ -1,0 +1,20 @@
+vss-ct-demo
+
+This repository includes data from third-party projects.
+
+data/Model3CAN.dbc
+data/vss_dbc.json
+data/candump-60s.log
+  Source: Eclipse KUKSA CAN Provider
+  https://github.com/eclipse-kuksa/kuksa-can-provider
+  commit 23f81d0b847e4ac353c7cc2eeaa89a4cc0fe4053
+  Files: Model3CAN.dbc, mapping/vss_6.0/vss_dbc.json, candump.log
+  License: Apache License 2.0 (LICENSES/Apache-2.0-kuksa-can-provider.txt)
+  Changes: data/candump-60s.log is an excerpt of candump.log
+  (seconds 28 to 88 from the first frame). The other two files are unmodified.
+
+data/Model3CAN.dbc
+  Originally from joshwardell/model3dbc
+  https://github.com/joshwardell/model3dbc
+  Copyright (c) 2019 Josh Wardell
+  License: MIT (LICENSES/MIT-model3dbc.txt)
