@@ -12,6 +12,15 @@ data/candump-60s.log
   License: Apache License 2.0 (LICENSES/Apache-2.0-kuksa-can-provider.txt)
   Changes: data/candump-60s.log is an excerpt of candump.log
   (seconds 28 to 88 from the first frame). The other two files are unmodified.
+  See data/README.md.
+
+data/vss_dbc.json
+  Contains signal definitions and descriptions from the COVESA
+  Vehicle Signal Specification (VSS) 6.0.
+  Source code of VSS: https://github.com/COVESA/vehicle_signal_specification
+  (tag v6.0)
+  License: Mozilla Public License 2.0 (LICENSES/MPL-2.0-covesa-vss.txt)
+  This repository does not modify the VSS definitions in this file.
 
 data/Model3CAN.dbc
   Originally from joshwardell/model3dbc
