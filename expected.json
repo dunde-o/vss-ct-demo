@@ -1,0 +1,5 @@
+{
+  "normal":       {"arrival": "pass", "range": "pass", "interval": "pass", "format": "pass"},
+  "drop":         {"arrival": "pass", "range": "pass", "interval": "fail", "format": "pass"},
+  "out_of_range": {"arrival": "pass", "range": "fail", "interval": "pass", "format": "pass"}
+}

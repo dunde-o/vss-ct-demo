@@ -1,0 +1,58 @@
+"""시나리오별 검사 결과를 기대표와 비교하고 마크다운 표를 출력한다."""
+
+import json
+import os
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+CHECKS = ("arrival", "range", "interval", "format")
+VERDICTS = ("pass", "fail", "na")
+
+
+def read_verdicts(scenario):
+    path = ROOT / "out" / scenario / "report.json"
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        checks = report["checks"]
+        if report["scenario"] != scenario or not isinstance(checks, list):
+            raise ValueError("시나리오 또는 checks 형식 불일치")
+        verdicts = {check["name"]: check["verdict"] for check in checks}
+        if len(checks) != len(CHECKS) or verdicts.keys() != set(CHECKS):
+            raise ValueError("네 검사 이름이 일치해야 합니다.")
+        if any(verdict not in VERDICTS for verdict in verdicts.values()):
+            raise ValueError("지원하지 않는 검사 판정")
+        return verdicts
+    except (OSError, ValueError, TypeError, KeyError):
+        print(f"{scenario}: 판정 파일이 없거나 형식이 잘못됐습니다.", file=sys.stderr)
+        return {}
+
+
+def main():
+    expected = json.loads((ROOT / "expected.json").read_text(encoding="utf-8"))
+    rows = [
+        "| 시나리오 | " + " | ".join(CHECKS) + " |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    matched = True
+    for scenario, expected_checks in expected.items():
+        actual_checks = read_verdicts(scenario)
+        cells = [scenario]
+        for name in CHECKS:
+            actual = actual_checks.get(name, "없음")
+            target = expected_checks[name]
+            if actual != target:
+                matched = False
+                actual = f"{actual} (기대 {target})"
+            cells.append(actual)
+        rows.append("| " + " | ".join(cells) + " |")
+    table = "\n".join(rows)
+    print(table)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with Path(summary).open("a", encoding="utf-8") as stream:
+            stream.write(f"{table}\n\n")
+    return 0 if matched else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

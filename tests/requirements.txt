@@ -1,0 +1,4 @@
+# Zenoh 구독 클라이언트
+eclipse-zenoh==1.10.2
+# 단위 테스트
+pytest==9.2.0

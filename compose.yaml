@@ -1,0 +1,36 @@
+name: vss-ct-demo
+services:
+  zenohd:
+    image: eclipse/zenoh:1.10.2
+    command: ["--rest-http-port", "8000"]
+    ports:
+      - "127.0.0.1:7447:7447"
+      - "127.0.0.1:8000:8000"
+  provider:
+    build: ./provider
+    environment:
+      SCENARIO: ${SCENARIO:-normal}
+      SPEED: ${SPEED:-10}
+      ZENOH_CONNECT: ${ZENOH_CONNECT:-tcp/zenohd:7447}
+    volumes:
+      - ./data:/data:ro
+    depends_on:
+      tests:
+        condition: service_healthy
+  tests:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile
+    environment:
+      SCENARIO: ${SCENARIO:-normal}
+      ZENOH_CONNECT: ${ZENOH_CONNECT:-tcp/zenohd:7447}
+    volumes:
+      - ./data:/data:ro
+      - ./out:/out
+    depends_on:
+      zenohd:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 1s
+      retries: 30

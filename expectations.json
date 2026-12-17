@@ -1,0 +1,7 @@
+{
+  "_note": "VSS에 min/max가 없는 신호에 이 프로젝트가 정한 범위다. VSS 값이 아니다.",
+  "signals": {
+    "Vehicle.Speed": {"min": 0, "max": 300},
+    "Vehicle.Powertrain.ElectricMotor.Power": {"min": -500, "max": 500}
+  }
+}
