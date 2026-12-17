@@ -1,4 +1,10 @@
-"""out/의 테스트 결과를 웹이 읽는 web/public/runs/로 내보낸다."""
+"""out/의 테스트 결과를 웹이 읽는 web/public/runs/로 내보낸다.
+
+출력은 web/public/runs/로 고정이다(git이 추적하는 폴더). 그 폴더에 index.json과
+<시나리오>/signals.json, <시나리오>/containers.json 말고 다른 것이 있으면 아무것도 지우지 않고
+종료 1로 멈춘다. 임시·백업 폴더는 web/public/ 안에 매번 새 고유 이름으로 만들고,
+이번 실행이 만든 것만 지운다. 이전 실행이 남긴 것은 경고만 낸다.
+"""
 
 import argparse
 import json
@@ -6,6 +12,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "out"
@@ -43,7 +50,6 @@ def signal_info(tree):
             "datatype": node["datatype"],
             "unit": node.get("unit"),
             "interval_ms": node["dbc2vss"]["interval_ms"],
-            "allowed": node.get("allowed"),
         })
     return infos
 
@@ -84,29 +90,72 @@ def build(out, dest, expected, scenarios):
     return len(reports)
 
 
+DETAIL_FILES = {"signals.json", "containers.json"}
+PREFIX = ".runs-"
+
+
+def is_export_dir(path, scenario_names):
+    """없거나, 이 스크립트가 만든 모양(재귀적으로 위 파일들뿐)이면 True."""
+    if not path.exists():
+        return True
+    if not path.is_dir() or not (path / "index.json").is_file():
+        return False
+    for child in path.iterdir():
+        if child.name == "index.json" and child.is_file():
+            continue
+        if not (child.is_dir() and not child.is_symlink() and child.name in scenario_names):
+            return False
+        if any(not (f.is_file() and f.name in DETAIL_FILES) for f in child.iterdir()):
+            return False
+    return True
+
+
+def replace_dir(temp, dest):
+    """dest를 새 백업 폴더로 옮기고, temp를 dest로 옮기고, 백업을 지운다. 실패하면 되돌린다."""
+    if not dest.exists():
+        temp.rename(dest)
+        return
+    backup = Path(tempfile.mkdtemp(dir=dest.parent, prefix=PREFIX + "old-"))
+    try:
+        dest.rename(backup)  # 이번 실행이 만든 빈 폴더 위로 옮긴다
+    except OSError:
+        backup.rmdir()
+        raise
+    try:
+        temp.rename(dest)
+    except OSError:
+        backup.rename(dest)
+        raise
+    shutil.rmtree(backup)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=OUT, help="읽을 결과 폴더")
-    parser.add_argument("--dest", type=Path, default=DEST, help="내보낼 폴더")
     args = parser.parse_args()
     expected = read_json(ROOT / "expected.json")
     scenarios = read_json(ROOT / "scenarios.json")
     if list(scenarios) != list(expected):
         print("scenarios.json과 expected.json의 시나리오 키가 다릅니다.", file=sys.stderr)
         return 1
-    # 옆의 임시 폴더에 다 만든 뒤 바꿔 끼워, 중간에 실패해도 기존 데이터가 남는다.
-    temp = args.dest.with_name(args.dest.name + ".tmp")
-    shutil.rmtree(temp, ignore_errors=True)
-    temp.mkdir(parents=True)
+    if not is_export_dir(DEST, set(expected)):
+        print(f"{DEST}에 이 스크립트가 만들지 않은 내용이 있어 아무것도 지우지 않습니다.", file=sys.stderr)
+        return 1
+    leftovers = sorted(p.name for p in DEST.parent.glob(PREFIX + "*"))
+    if leftovers:
+        print(f"경고: 이전 실행이 남긴 폴더는 지우지 않고 둡니다: {', '.join(leftovers)}", file=sys.stderr)
+    temp = Path(tempfile.mkdtemp(dir=DEST.parent, prefix=PREFIX))
     try:
         count = build(args.out, temp, expected, scenarios)
+        # 입력을 읽는 사이에 다른 파일이 생겼을 수 있어 옮기기 직전에 한 번 더 확인한다.
+        if not is_export_dir(DEST, set(expected)):
+            raise ValueError(f"{DEST}에 이 스크립트가 만들지 않은 내용이 생겨 아무것도 지우지 않습니다.")
+        replace_dir(temp, DEST)
     except (OSError, ValueError, KeyError) as error:
         shutil.rmtree(temp, ignore_errors=True)
-        print(f"내보내기 실패, 기존 {args.dest.name}는 그대로 둡니다: {error}", file=sys.stderr)
+        print(f"내보내기 실패, 기존 {DEST.name}는 그대로 둡니다: {error}", file=sys.stderr)
         return 1
-    shutil.rmtree(args.dest, ignore_errors=True)
-    temp.rename(args.dest)
-    print(f"{count}/{len(expected)}개 시나리오 결과를 {args.dest}에 내보냈습니다.")
+    print(f"{count}/{len(expected)}개 시나리오 결과를 {DEST}에 내보냈습니다.")
     return 0
 
 
