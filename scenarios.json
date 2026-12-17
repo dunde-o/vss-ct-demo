@@ -1,0 +1,58 @@
+{
+  "normal": {
+    "title": "정상",
+    "stage": "none",
+    "what": "원본 프레임을 변환해 다섯 신호를 보낸다.",
+    "when": "고장 없음",
+    "marks": []
+  },
+  "drop": {
+    "title": "프레임 끊김",
+    "stage": "before",
+    "what": "0x257 프레임을 버려 속도와 속도 단위 표본이 끊긴다.",
+    "when": "30.0초부터",
+    "marks": []
+  },
+  "out_of_range": {
+    "title": "범위 밖 값",
+    "stage": "after",
+    "what": "속도를 999.0 km/h로 바꾼다.",
+    "when": "30.0초부터 31.0초 직전까지",
+    "marks": []
+  },
+  "missing": {
+    "title": "신호 누락",
+    "stage": "after",
+    "what": "기어 표본을 보내지 않는다. 주차 잠금 표본은 보낸다.",
+    "when": "처음부터 끝까지",
+    "marks": []
+  },
+  "bad_format": {
+    "title": "깨진 형식",
+    "stage": "after",
+    "what": "정상 표본과 함께 형식이 깨진 메시지 5개를 보낸다.",
+    "when": "30.0초",
+    "marks": [{"t": 30.0, "kind": "malformed", "count": 5}]
+  },
+  "noise": {
+    "title": "약한 잡음",
+    "stage": "after",
+    "what": "속도 ±0.5 km/h, 모터 출력 ±2 kW, 모든 신호의 기록 시각에 0~0.08초의 균등 잡음을 더한다.",
+    "when": "전체 기록",
+    "marks": []
+  },
+  "noise_heavy": {
+    "title": "튀는 값",
+    "stage": "after",
+    "what": "속도와 모터 출력 표본을 각각 3% 확률로 골라 속도에 400 km/h, 출력에 ±800 kW를 더한다.",
+    "when": "전체 기록",
+    "marks": []
+  },
+  "combined": {
+    "title": "고장 겹침",
+    "stage": "both",
+    "what": "0x266 프레임을 버리고, 속도를 999.0 km/h로 바꾸고, 형식이 깨진 메시지 5개를 보낸다.",
+    "when": "40.0초부터 프레임 끊김, 30.0~31.0초 범위 밖 값, 30.0초 깨진 형식",
+    "marks": [{"t": 30.0, "kind": "malformed", "count": 5}]
+  }
+}
