@@ -1,0 +1,8 @@
+# Zenoh 발행 클라이언트
+eclipse-zenoh==1.10.2
+# DBC 신호 해석
+cantools==46.0.0
+# candump 프레임 읽기
+python-can==4.6.1
+# 단위 테스트
+pytest==9.2.0
