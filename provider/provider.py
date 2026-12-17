@@ -9,7 +9,7 @@ import time
 import can
 import zenoh
 
-from mapping import DATA_DIR, SCENARIOS, FrameMapper, load_dbc, load_definitions
+from mapping import DATA_DIR, SPEED_PATH, FrameMapper, load_dbc, load_definitions, load_scenarios
 
 
 def put_json(session, key, payload):
@@ -21,18 +21,36 @@ def put_json(session, key, payload):
     )
 
 
+def put_bad_format(session, ts):
+    key = SPEED_PATH.replace(".", "/")
+    session.put(key, "JSON 아님", congestion_control=zenoh.CongestionControl.BLOCK)
+    put_json(session, key, {"path": SPEED_PATH, "value": 0.0})
+    put_json(session, key, {"path": SPEED_PATH, "ts": ts})
+    put_json(session, key, {"path": "Vehicle.SpeedX", "value": 0.0, "ts": ts})
+    put_json(session, key, [])
+
+
+def wait_until(deadline):
+    delay = deadline - time.monotonic()
+    if delay > 0:
+        time.sleep(delay)
+
+
 def replay(session, frames, mapper, speed):
     published = dict.fromkeys(mapper.definitions, 0)
     first_ts = last_ts = None
+    bad_format_pending = mapper.scenario in ("bad_format", "combined")
     started = time.monotonic()
     for frame in frames:
         ts = frame.timestamp
         if first_ts is None:
             first_ts = ts
         # 첫 프레임 기준으로 예약해 sleep과 프레임 처리 비용이 쌓이지 않게 한다.
-        delay = started + (ts - first_ts) / speed - time.monotonic()
-        if delay > 0:
-            time.sleep(delay)
+        if bad_format_pending and ts >= first_ts + 30:
+            wait_until(started + 30 / speed)
+            put_bad_format(session, first_ts + 30)
+            bad_format_pending = False
+        wait_until(started + (ts - first_ts) / speed)
         for sample in mapper.samples(frame, first_ts):
             path = sample["path"]
             put_json(session, path.replace(".", "/"), sample)
@@ -47,7 +65,7 @@ def replay(session, frames, mapper, speed):
 
 def main():
     scenario = os.environ.get("SCENARIO", "normal")
-    if scenario not in SCENARIOS:
+    if scenario not in load_scenarios():
         raise SystemExit(f"알 수 없는 SCENARIO: {scenario}")
     speed = float(os.environ.get("SPEED", "10"))
     if not math.isfinite(speed) or speed <= 0:

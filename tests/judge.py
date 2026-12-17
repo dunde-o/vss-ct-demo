@@ -1,34 +1,46 @@
 """받은 신호와 종료 표식으로 네 검사를 순수 함수에서 판정한다."""
 
+from collections import Counter
 import math
 
 CHECK_NAMES = ("arrival", "range", "interval", "format")
 TYPE_LIMITS = {"int8": (-128, 127), "int16": (-32768, 32767)}
 TIMEOUT_REASON = "종료 표식 없음(60초 타임아웃)"
+INVALID_JSON = object()
 
 
 def is_finite_number(value):
     return type(value) is int or (type(value) is float and math.isfinite(value))
 
 
-def valid_sample(key, payload):
-    return (
-        isinstance(payload, dict)
-        and {"path", "value", "ts"} <= payload.keys()
-        and isinstance(payload["path"], str)
-        and key == payload["path"].replace(".", "/")
-        and is_finite_number(payload["ts"])
-    )
+def _format_error(key, payload):
+    if payload is INVALID_JSON:
+        return "JSON 파싱 오류"
+    if not isinstance(payload, dict):
+        return "JSON 객체 아님"
+    missing = {"path", "value", "ts"} - payload.keys()
+    if missing:
+        return f"누락 키 {', '.join(sorted(missing))}"
+    path = payload["path"]
+    if not isinstance(path, str) or key != path.replace(".", "/"):
+        return "Zenoh 키와 path 불일치"
+    if not is_finite_number(payload["ts"]):
+        return "ts 형식 오류"
+    return ""
 
 
-def group_samples(messages, definitions):
+def _group_samples(messages, definitions):
     signals = {path: [] for path in definitions}
+    malformed = []
     for key, payload in messages:
-        if valid_sample(key, payload):
-            signals.setdefault(payload["path"], []).append([payload["ts"], payload["value"]])
+        reason = _format_error(key, payload)
+        if reason:
+            malformed.append((key, reason))
+            continue
+        signals.setdefault(payload["path"], []).append([payload["ts"], payload["value"]])
     for samples in signals.values():
         samples.sort(key=lambda sample: sample[0])
-    return signals
+    return signals, malformed
 
 
 def _value_reason(value, definition, project_range):
@@ -65,14 +77,30 @@ def _check(name, failures, reason=""):
 
 
 def judge(messages, end, definitions, project_ranges):
-    if end is None or not messages:
-        reason = TIMEOUT_REASON if end is None else "받은 신호 메시지 없음"
+    signals, malformed = _group_samples(messages, definitions)
+    return _judge_samples(signals, malformed, end, definitions, project_ranges)
+
+
+def build_report(scenario, messages, end, definitions, project_ranges):
+    signals, malformed = _group_samples(messages, definitions)
+    report = {
+        "scenario": scenario,
+        "published": end["published"] if end is not None else {},
+        "received": {path: len(samples) for path, samples in signals.items()},
+        "malformed": len(malformed),
+        "checks": _judge_samples(signals, malformed, end, definitions, project_ranges),
+    }
+    return report, signals
+
+
+def _judge_samples(signals, malformed, end, definitions, project_ranges):
+    if end is None or not any(signals[path] for path in definitions):
+        reason = TIMEOUT_REASON if end is None else "받은 신호 표본 없음"
         return [
             {"name": name, "verdict": "na", "reason": reason, "failed_signals": []}
             for name in CHECK_NAMES
         ]
 
-    signals = group_samples(messages, definitions)
     first_ts = min((samples[0][0] for samples in signals.values() if samples), default=0)
     arrival_failures = {}
     range_failures = {}
@@ -81,7 +109,6 @@ def judge(messages, end, definitions, project_ranges):
         samples = signals[path]
         if not samples:
             arrival_failures[path] = "표본 없음"
-            interval_failures[path] = "간격을 확인할 표본 없음"
             continue
 
         for _, value in samples:
@@ -106,11 +133,12 @@ def judge(messages, end, definitions, project_ranges):
                 f"최대 간격 {max_gap:.6g}초, 기준 {limit:.6g}초 초과"
             )
 
-    invalid_keys = dict.fromkeys(key for key, payload in messages if not valid_sample(key, payload))
-    invalid_paths = {key.replace("/", "."): "" for key in invalid_keys}
+    invalid_paths = {key.replace("/", "."): "" for key, _ in malformed}
     format_reason = ""
-    if invalid_keys:
-        format_reason = f"형식이 잘못된 메시지 키: {', '.join(invalid_keys)}"
+    if malformed:
+        reasons = Counter(reason for _, reason in malformed)
+        summary = ", ".join(f"{reason} {count}개" for reason, count in reasons.items())
+        format_reason = f"깨진 메시지 {len(malformed)}개 ({summary})"
     return [
         _check("arrival", arrival_failures),
         _check("range", range_failures),

@@ -2,7 +2,7 @@
 
 import pytest
 
-from judge import judge
+from judge import INVALID_JSON, build_report, judge
 from mapping import SIGNAL_PATHS, load_definitions
 
 FIRST_TS = 1597242930.652423
@@ -89,3 +89,38 @@ def test_midstream_gap(definitions, messages):
     assert verdicts(definitions, remaining) == dict(
         arrival="pass", range="pass", interval="fail", format="pass"
     )
+
+
+def test_one_signal_missing(definitions, messages):
+    remaining = [(key, sample) for key, sample in messages if sample["path"] != GEAR_PATH]
+    assert verdicts(definitions, remaining) == dict(
+        arrival="fail", range="pass", interval="pass", format="pass"
+    )
+
+
+def test_malformed_messages_do_not_count_as_samples(definitions, messages):
+    key, speed = messages[0]
+    malformed = [
+        INVALID_JSON,
+        {"path": SPEED_PATH, "value": 999.0},
+        {"path": SPEED_PATH, "ts": FIRST_TS + 2},
+        {**speed, "path": "Vehicle.SpeedX", "value": 999.0, "ts": FIRST_TS + 2},
+        [],
+    ]
+    expected_counts = dict.fromkeys(SIGNAL_PATHS, 11)
+    end = {"last_ts": FIRST_TS + 1, "published": expected_counts}
+    report, signals = build_report(
+        "bad_format", messages + [(key, payload) for payload in malformed], end,
+        definitions, {SPEED_PATH: {"min": 0, "max": 300}},
+    )
+    assert {check["name"]: check["verdict"] for check in report["checks"]} == dict(
+        arrival="pass", range="pass", interval="pass", format="fail"
+    )
+    assert report["malformed"] == 5
+    assert report["received"] == report["published"] == expected_counts
+    assert {path: len(samples) for path, samples in signals.items()} == expected_counts
+    reason = report["checks"][-1]["reason"]
+    assert all(text in reason for text in (
+        "깨진 메시지 5개", "JSON 파싱 오류", "누락 키 ts", "누락 키 value",
+        "Zenoh 키와 path 불일치", "JSON 객체 아님",
+    ))

@@ -1,5 +1,10 @@
 {
   "normal":       {"arrival": "pass", "range": "pass", "interval": "pass", "format": "pass"},
   "drop":         {"arrival": "pass", "range": "pass", "interval": "fail", "format": "pass"},
-  "out_of_range": {"arrival": "pass", "range": "fail", "interval": "pass", "format": "pass"}
+  "out_of_range": {"arrival": "pass", "range": "fail", "interval": "pass", "format": "pass"},
+  "missing":      {"arrival": "fail", "range": "pass", "interval": "pass", "format": "pass"},
+  "bad_format":   {"arrival": "pass", "range": "pass", "interval": "pass", "format": "fail"},
+  "noise":        {"arrival": "pass", "range": "pass", "interval": "pass", "format": "pass"},
+  "noise_heavy":  {"arrival": "pass", "range": "fail", "interval": "pass", "format": "pass"},
+  "combined":     {"arrival": "pass", "range": "fail", "interval": "fail", "format": "fail"}
 }

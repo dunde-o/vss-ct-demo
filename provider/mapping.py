@@ -3,18 +3,26 @@
 import json
 import logging
 from pathlib import Path
+import random
 
 DATA_DIR = Path("/data")
 SPEED_PATH = "Vehicle.Speed"
+POWER_PATH = "Vehicle.Powertrain.ElectricMotor.Power"
+GEAR_PATH = "Vehicle.Powertrain.Transmission.CurrentGear"
 SIGNAL_PATHS = (
     SPEED_PATH,
-    "Vehicle.Powertrain.ElectricMotor.Power",
-    "Vehicle.Powertrain.Transmission.CurrentGear",
+    POWER_PATH,
+    GEAR_PATH,
     "Vehicle.Powertrain.Transmission.IsParkLockEngaged",
     "Vehicle.Cabin.Infotainment.HMI.SpeedUnit",
 )
-SCENARIOS = ("normal", "drop", "out_of_range")
+NOISE_SEEDS = {"noise": 2026121701, "noise_heavy": 2026121702}
 CONVERTERS = {"int8": round, "int16": round, "boolean": bool, "float": float, "string": str}
+
+
+def load_scenarios():
+    path = Path(__file__).with_name("expected.json")
+    return json.loads(path.read_text(encoding="utf-8")).keys()
 
 
 def load_definitions(path=DATA_DIR / "vss_dbc.json"):
@@ -46,12 +54,26 @@ class FrameMapper:
         self.definitions = definitions
         self.scenario = scenario
         self.last_sent = {}
+        self.rng = random.Random(NOISE_SEEDS[scenario]) if scenario in NOISE_SEEDS else None
+
+    def _noisy_sample(self, path, value, ts):
+        if self.scenario == "noise":
+            if path == SPEED_PATH:
+                value = max(0.0, value + self.rng.uniform(-0.5, 0.5))
+            elif path == POWER_PATH:
+                value = round(value + self.rng.uniform(-2, 2))
+            ts += self.rng.uniform(0, 0.08)
+        elif path in (SPEED_PATH, POWER_PATH) and self.rng.random() < 0.03:
+            value += 400 if path == SPEED_PATH else self.rng.choice((-800, 800))
+        return value, ts
 
     def samples(self, frame, first_ts):
         ts = frame.timestamp
         # candump 기록의 마이크로초 정밀도로 경계의 부동소수점 오차를 없앤다.
         elapsed = round(ts - first_ts, 6)
         if self.scenario == "drop" and frame.arbitration_id == 0x257 and elapsed >= 30:
+            return
+        if self.scenario == "combined" and frame.arbitration_id == 0x266 and elapsed >= 40:
             return
 
         decoded = self.dbc.decode_message(
@@ -78,7 +100,13 @@ class FrameMapper:
                 continue
 
             value = CONVERTERS[definition["datatype"]](value)
-            if self.scenario == "out_of_range" and path == SPEED_PATH and 30 <= elapsed < 31:
-                value = 999.0
+            if self.scenario == "missing" and path == GEAR_PATH:
+                continue
+            if self.scenario in ("out_of_range", "combined") and path == SPEED_PATH:
+                if 30 <= elapsed < 31:
+                    value = 999.0
             self.last_sent[path] = ts
-            yield {"path": path, "value": value, "ts": ts}
+            sample_ts = ts
+            if self.rng is not None:
+                value, sample_ts = self._noisy_sample(path, value, ts)
+            yield {"path": path, "value": value, "ts": sample_ts}

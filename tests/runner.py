@@ -8,8 +8,8 @@ from pathlib import Path
 
 import zenoh
 
-from judge import group_samples, is_finite_number, judge
-from mapping import SCENARIOS, load_definitions
+from judge import INVALID_JSON, build_report, is_finite_number
+from mapping import load_definitions, load_scenarios
 
 READY_FILE = Path("/tmp/ready")
 SIGNALS_LIMIT_BYTES = 200_000
@@ -46,7 +46,7 @@ def receive(signals, control):
         try:
             payload = _payload(sample)
         except (ValueError, RecursionError):
-            payload = None
+            payload = INVALID_JSON
         messages.append((str(sample.key_expr), payload))
     return messages, end
 
@@ -77,7 +77,7 @@ def _write_signals(path, signals):
 
 def main():
     scenario = os.environ.get("SCENARIO", "normal")
-    if scenario not in SCENARIOS:
+    if scenario not in load_scenarios():
         raise SystemExit(f"알 수 없는 SCENARIO: {scenario}")
     definitions = load_definitions()
     project_ranges = json.loads(Path("expectations.json").read_text(encoding="utf-8"))["signals"]
@@ -92,13 +92,7 @@ def main():
         control = session.declare_subscriber("ct/control/end")
         messages, end = receive(signals, control)
 
-    grouped = group_samples(messages, definitions)
-    report = {
-        "scenario": scenario,
-        "published": end["published"] if end is not None else {},
-        "received": {path: len(samples) for path, samples in grouped.items()},
-        "checks": judge(messages, end, definitions, project_ranges),
-    }
+    report, grouped = build_report(scenario, messages, end, definitions, project_ranges)
     output = Path("/out") / scenario
     output.mkdir(parents=True, exist_ok=True)
     _write_signals(output / "signals.json", grouped)

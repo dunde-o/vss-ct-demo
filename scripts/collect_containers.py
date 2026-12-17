@@ -7,6 +7,8 @@ import re
 import subprocess
 import sys
 
+from gate import load_expected
+
 ROOT = Path(__file__).resolve().parents[1]
 SERVICES = ("zenohd", "tests", "provider")
 MB_PER_UNIT = {"B": 0.000001, "kB": 0.001, "KB": 0.001, "MB": 1, "GB": 1000, "TB": 1_000_000}
@@ -68,8 +70,8 @@ def collect():
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("normal", "drop", "out_of_range"):
-        raise SystemExit("사용법: collect_containers.py <normal|drop|out_of_range>")
+    if len(sys.argv) != 2 or sys.argv[1] not in load_expected():
+        raise SystemExit("사용법: collect_containers.py <expected.json의 시나리오>")
     output = ROOT / "out" / sys.argv[1] / "containers.json"
     try:
         output.write_text(f"{json.dumps(collect(), ensure_ascii=False, indent=2)}\n", encoding="utf-8")

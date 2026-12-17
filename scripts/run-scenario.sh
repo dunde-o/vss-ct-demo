@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-case "${1:-}" in
-    normal|drop|out_of_range) scenario=$1 ;;
-    *) echo "사용법: $0 <normal|drop|out_of_range>" >&2; exit 2 ;;
-esac
-
 cd -- "$(dirname -- "$0")/.."
+scenarios=$(python3 scripts/gate.py --list-scenarios)
+scenario=${1:-}
+if [[ $# -ne 1 || ! "$scenario" =~ ^[a-z][a-z0-9_]*$ ]] ||
+    ! grep -Fxq -- "$scenario" <<< "$scenarios"; then
+    echo "사용법: $0 <시나리오>" >&2
+    echo "시나리오: ${scenarios//$'\n'/|}" >&2
+    exit 2
+fi
+
 if [[ -z "${DOCKER_CONTEXT:-}" ]] && docker context inspect colima-vss-demo >/dev/null 2>&1; then
     export DOCKER_CONTEXT=colima-vss-demo
 fi

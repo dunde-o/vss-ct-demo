@@ -14,6 +14,7 @@ services:
       ZENOH_CONNECT: ${ZENOH_CONNECT:-tcp/zenohd:7447}
     volumes:
       - ./data:/data:ro
+      - ./expected.json:/app/expected.json:ro
     depends_on:
       tests:
         condition: service_healthy
@@ -26,6 +27,7 @@ services:
       ZENOH_CONNECT: ${ZENOH_CONNECT:-tcp/zenohd:7447}
     volumes:
       - ./data:/data:ro
+      - ./expected.json:/app/expected.json:ro
       - ./out:/out
     depends_on:
       zenohd:

@@ -1,5 +1,6 @@
 """시나리오별 검사 결과를 기대표와 비교하고 마크다운 표를 출력한다."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -28,8 +29,21 @@ def read_verdicts(scenario):
         return {}
 
 
+def load_expected():
+    return json.loads((ROOT / "expected.json").read_text(encoding="utf-8"))
+
+
 def main():
-    expected = json.loads((ROOT / "expected.json").read_text(encoding="utf-8"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--list-scenarios", action="store_true", help="기대표 순서대로 시나리오 이름 출력")
+    args = parser.parse_args()
+    expected = load_expected()
+    if not expected:
+        # 빈 기대표면 시나리오를 하나도 안 돌리고 통과하게 되므로 막는다.
+        sys.exit("expected.json에 시나리오가 없습니다.")
+    if args.list_scenarios:
+        print("\n".join(expected))
+        return 0
     rows = [
         "| 시나리오 | " + " | ".join(CHECKS) + " |",
         "| --- | --- | --- | --- | --- |",

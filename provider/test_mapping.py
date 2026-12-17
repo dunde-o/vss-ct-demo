@@ -96,3 +96,44 @@ def test_out_of_range_boundaries(dbc, definitions):
     assert values(mapper, SPEED_FRAME, 30) == {SPEED: 999.0, UNIT: "KILOMETERS_PER_HOUR"}
     assert values(mapper, SPEED_FRAME, 30.9)[SPEED] == 999.0
     assert values(mapper, SPEED_FRAME, 31)[SPEED] == 72.0
+
+
+def test_missing_gear_keeps_park_lock(dbc, definitions):
+    mapper = FrameMapper(dbc, definitions, "missing")
+    assert values(mapper, "118#5502221800000000") == {PARK: True}
+    assert values(mapper, "118#3D07851800800000", 1) == {PARK: False}
+
+
+@pytest.mark.parametrize("scenario", ["noise", "noise_heavy"])
+def test_noise_is_repeatable(dbc, definitions, scenario):
+    def replay_samples(name):
+        mapper = FrameMapper(dbc, definitions, name)
+        return [
+            sample
+            for index in range(120)
+            for encoded in (SPEED_FRAME, "266#0300062506009401")
+            for sample in mapper.samples(frame(encoded, index / 10), FIRST_TS)
+        ]
+
+    actual = replay_samples(scenario)
+    assert actual == replay_samples(scenario)
+    assert actual != replay_samples("normal")
+
+
+def test_noise_clamps_speed_at_zero(dbc, definitions):
+    mapper = FrameMapper(dbc, definitions, "noise")
+    speeds = [
+        values(mapper, "257#03E9560022010000", index / 10)[SPEED]
+        for index in range(20)
+    ]
+    assert min(speeds) == 0.0
+    assert 0.0 < max(speeds) <= 0.5
+
+
+def test_combined_motor_drop_boundary(dbc, definitions):
+    mapper = FrameMapper(dbc, definitions, "combined")
+    power_frame = "266#0100032203009401"
+    assert POWER in values(mapper, power_frame, 39.9)
+    assert values(mapper, power_frame, 40.0) == {}
+    assert values(mapper, power_frame, 40.1) == {}
+    assert values(mapper, SPEED_FRAME, 40.0)[SPEED] == 72.0
