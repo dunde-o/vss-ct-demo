@@ -14,7 +14,7 @@ def is_finite_number(value):
     return type(value) is int or (type(value) is float and math.isfinite(value))
 
 
-def _format_error(key, payload, definitions):
+def format_error(key, payload, definitions):
     if payload is INVALID_JSON:
         return "JSON 파싱 오류"
     if not isinstance(payload, dict):
@@ -36,7 +36,7 @@ def _group_samples(messages, definitions):
     signals = {path: [] for path in definitions}
     malformed = []
     for key, payload in messages:
-        reason = _format_error(key, payload, definitions)
+        reason = format_error(key, payload, definitions)
         if reason:
             malformed.append((key, reason))
             continue

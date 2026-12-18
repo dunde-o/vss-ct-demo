@@ -168,11 +168,11 @@ class RecordingSession:
         self.calls.append((key, payload))
 
 
-def captured_replay(dbc, definitions, scenario):
+def captured_replay(dbc, definitions, scenario, trace_path=None):
     session = RecordingSession()
     mapper = FrameMapper(dbc, definitions, scenario)
     with can.CanutilsLogReader(DATA_DIR / "candump-60s.log") as frames:
-        replay(session, frames, mapper, speed=1e9)
+        replay(session, frames, mapper, speed=1e9, trace_path=trace_path)
     end_key, end_payload = session.calls[-1]
     assert end_key == "ct/control/end"
     end = json.loads(end_payload)
@@ -205,3 +205,66 @@ def test_replay_bad_format_counts_only_normal_publications(dbc, definitions):
     assert counts.keys() == definitions.keys()
     assert len(calls) - counts.total() == 5
     assert end["published"] == dict(counts)
+
+
+@pytest.fixture(scope="module")
+def traced_replays(dbc, definitions, tmp_path_factory):
+    output = tmp_path_factory.mktemp("traced-replays")
+    replays = {}
+    for scenario in ("normal", "drop", "out_of_range", "missing", "bad_format", "noise", "noise_heavy", "combined"):
+        trace_path = output / scenario / "provider-trace.jsonl"
+        calls, end = captured_replay(dbc, definitions, scenario, trace_path)
+        replays[scenario] = ([json.loads(line) for line in trace_path.read_text().splitlines()], calls, end)
+    return replays
+
+
+def test_trace_marks_only_dropped_frames(traced_replays):
+    expected_drops = {"drop": (0x257, 30), "combined": (0x266, 40)}
+    for scenario, (records, _, _) in traced_replays.items():
+        frames = [record for record in records if record["k"] == "f"]
+        assert len(frames) == 14_997
+        assert all(frame["a"] in {"s", "i", "d"} for frame in frames)
+        dropped = [frame for frame in frames if frame["a"] == "d"]
+        if scenario in expected_drops:
+            can_id, offset = expected_drops[scenario]
+            assert dropped == [
+                frame for frame in frames if frame["id"] == can_id and frame["t"] >= frames[0]["t"] + offset
+            ]
+            assert dropped
+        else:
+            assert not dropped
+
+
+def test_trace_matches_publications_and_end_marker(traced_replays):
+    for records, calls, end in traced_replays.values():
+        publications = [record for record in records if record["k"] in {"p", "b"}]
+        sent = Counter(record["path"] for record in publications if record["k"] == "p")
+        assert sum(sent.values()) == sum(end["published"].values())
+        assert {path: sent[path] for path in end["published"]} == end["published"]
+        for record, (key, raw) in zip(publications, calls, strict=True):
+            if record["k"] == "b":
+                assert (record["key"], record["raw"]) == (key, raw)
+            else:
+                assert record["path"].replace(".", "/") == key
+                assert {"path": record["path"], "ts": record["t"], "value": record["v"]} == json.loads(raw)
+
+
+def test_trace_marks_fault_changes(traced_replays):
+    def marked(scenario):
+        return [record for record in traced_replays[scenario][0] if record.get("m") == "x"]
+
+    assert not marked("normal")
+    assert not marked("noise")
+    for scenario in ("out_of_range", "combined"):
+        changed = marked(scenario)
+        assert changed
+        assert all(record["path"] == SPEED and record["v"] == 999.0 for record in changed)
+        assert all(30 <= round(record["t"] - FIRST_TS, 6) < 31 for record in changed)
+    assert Counter(record["path"] for record in marked("noise_heavy")) == {SPEED: 17, POWER: 14}
+
+
+def test_trace_records_five_broken_publications(traced_replays):
+    for scenario, (records, _, _) in traced_replays.items():
+        broken = [record for record in records if record["k"] == "b"]
+        assert len(broken) == (5 if scenario in {"bad_format", "combined"} else 0)
+        assert all(record["t"] == FIRST_TS + 30 for record in broken)

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import zenoh
 
-from judge import INVALID_JSON, build_report, is_finite_number
+from judge import INVALID_JSON, build_report, format_error, is_finite_number
 from mapping import load_definitions, load_scenarios
 
 READY_FILE = Path("/tmp/ready")
@@ -21,8 +21,8 @@ def _reject_constant(token):
     raise ValueError(f"JSON에 없는 숫자 표기: {token}")
 
 
-def _payload(sample):
-    return json.loads(sample.payload.to_bytes(), parse_constant=_reject_constant)
+def _parse_payload(raw):
+    return json.loads(raw, parse_constant=_reject_constant)
 
 
 def receive(signals, control, speed):
@@ -32,7 +32,7 @@ def receive(signals, control, speed):
     READY_FILE.touch()
     while time.monotonic() < deadline:
         if end is None and (event := control.try_recv()) is not None:
-            end = _payload(event)
+            end = _parse_payload(event.payload.to_bytes())
             if (
                 not isinstance(end, dict)
                 or not isinstance(end.get("published"), dict)
@@ -46,12 +46,29 @@ def receive(signals, control, speed):
         if sample is None:
             time.sleep(0.005)
             continue
+        raw = sample.payload.to_bytes()
         try:
-            payload = _payload(sample)
+            payload = _parse_payload(raw)
         except (ValueError, RecursionError):
             payload = INVALID_JSON
-        messages.append((str(sample.key_expr), payload))
+        messages.append((str(sample.key_expr), payload, raw))
     return messages, end
+
+
+def _write_received(path, messages, definitions):
+    after = None
+    with path.open("w", encoding="utf-8") as output:
+        for key, payload, raw in messages:
+            reason = format_error(key, payload, definitions)
+            if reason:
+                record = {
+                    "k": "x", "key": key, "raw": raw.decode("utf-8", errors="replace")[:200],
+                    "why": reason, "after": after,
+                }
+            else:
+                after = payload["ts"]
+                record = {"k": "r", "t": after, "path": payload["path"], "v": payload["value"]}
+            output.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
 def _write_signals(path, signals):
@@ -98,13 +115,16 @@ def main():
         control = session.declare_subscriber("ct/control/end")
         messages, end = receive(signals, control, speed)
 
-    report, grouped = build_report(scenario, messages, end, definitions, project_ranges)
+    report, grouped = build_report(
+        scenario, ((key, payload) for key, payload, _ in messages), end, definitions, project_ranges,
+    )
     output = Path("/out") / scenario
     output.mkdir(parents=True, exist_ok=True)
     _write_signals(output / "signals.json", grouped)
     (output / "report.json").write_text(
         f"{json.dumps(report, ensure_ascii=False, indent=2)}\n", encoding="utf-8"
     )
+    _write_received(output / "received.jsonl", messages, definitions)
     logging.info("판정 완료: %s", {check["name"]: check["verdict"] for check in report["checks"]})
 
 

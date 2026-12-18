@@ -1,7 +1,11 @@
 """신호 손실, 타입 오류, 키 불일치 등을 넣어 네 판정을 검사한다."""
 
+import json
+from types import SimpleNamespace
+
 import pytest
 
+import runner
 from judge import INVALID_JSON, build_report, judge
 from mapping import SIGNAL_PATHS, load_definitions
 
@@ -195,3 +199,55 @@ def test_undefined_path_is_malformed(definitions, messages):
         arrival="pass", range="pass", interval="pass", format="fail"
     )
     assert "정의에 없는 경로" in report["checks"][-1]["reason"]
+
+
+def test_received_trace_preserves_order_and_judge_reasons(definitions, tmp_path, monkeypatch):
+    key = SPEED_PATH.replace(".", "/")
+    bad_raw = [
+        "잘못된 JSON" * 30,
+        '{"path":"Vehicle.Speed","value":0.0}',
+        '{"path":"Vehicle.Speed","ts":1597242931}',
+        '{"path":"Vehicle.SpeedX","value":0.0,"ts":1597242931}',
+        "[]",
+    ]
+    reasons = ["JSON 파싱 오류", "누락 키 ts", "누락 키 value", "Zenoh 키와 path 불일치", "JSON 객체 아님"]
+    good_samples = [
+        {"path": SPEED_PATH, "value": 72.0, "ts": ts} for ts in (FIRST_TS + 0.1, FIRST_TS)
+    ]
+    end = {"last_ts": FIRST_TS + 0.1, "published": {SPEED_PATH: 2}}
+
+    def sample(key, raw):
+        return SimpleNamespace(key_expr=key, payload=SimpleNamespace(to_bytes=lambda: raw.encode("utf-8")))
+
+    pending = iter([bad_raw[0], *(json.dumps(good) for good in good_samples), *bad_raw[1:]])
+    now = 0
+
+    def try_recv():
+        nonlocal now
+        raw = next(pending, None)
+        if raw is None:
+            now = 60
+            return None
+        return sample(key, raw)
+
+    monkeypatch.setattr(runner, "READY_FILE", tmp_path / "ready")
+    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: now, sleep=lambda _: None))
+    messages, marker = runner.receive(
+        SimpleNamespace(try_recv=try_recv),
+        SimpleNamespace(try_recv=lambda: sample("ct/control/end", json.dumps(end))),
+        speed=10,
+    )
+    trace_path = tmp_path / "received.jsonl"
+    runner._write_received(trace_path, messages, definitions)
+    records = [json.loads(line) for line in trace_path.read_text().splitlines()]
+    assert [record["k"] for record in records] == list("xrrxxxx")
+    assert records[1:3] == [
+        {"k": "r", "t": good["ts"], "path": SPEED_PATH, "v": 72.0} for good in good_samples
+    ]
+    assert [record for record in records if record["k"] == "x"] == [
+        {"k": "x", "key": key, "raw": raw[:200], "why": reason, "after": after}
+        for raw, reason, after in zip(bad_raw, reasons, [None, *([FIRST_TS] * 4)], strict=True)
+    ]
+    report, _ = build_report("bad_format", ((key, payload) for key, payload, _ in messages), marker, definitions, {})
+    assert report["malformed"] == 5
+    assert report["checks"][-1]["reason"] == "깨진 메시지 5개 (" + ", ".join(f"{reason} 1개" for reason in reasons) + ")"

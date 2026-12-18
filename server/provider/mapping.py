@@ -57,6 +57,7 @@ class FrameMapper:
         self.rng = random.Random(NOISE_SEEDS[scenario]) if scenario in NOISE_SEEDS else None
 
     def _noisy_sample(self, path, value, ts):
+        mark = ""
         if self.scenario == "noise":
             if path == SPEED_PATH:
                 value = max(0.0, value + self.rng.uniform(-0.5, 0.5))
@@ -65,17 +66,27 @@ class FrameMapper:
             ts += self.rng.uniform(0, 0.08)
         elif path in (SPEED_PATH, POWER_PATH) and self.rng.random() < 0.03:
             value += 400 if path == SPEED_PATH else self.rng.choice((-800, 800))
-        return value, ts
+            mark = "x"
+        return value, ts, mark
 
     def samples(self, frame, first_ts):
+        _, samples = self.map_frame(frame, first_ts)
+        for sample, _ in samples:
+            yield sample
+
+    def map_frame(self, frame, first_ts):
+        """프레임 폐기 여부와 (발행 표본, 값 변경 표시) 반복자를 돌려준다."""
         ts = frame.timestamp
         # candump 기록의 마이크로초 정밀도로 경계의 부동소수점 오차를 없앤다.
         elapsed = round(ts - first_ts, 6)
         if self.scenario == "drop" and frame.arbitration_id == 0x257 and elapsed >= 30:
-            return
+            return True, iter(())
         if self.scenario == "combined" and frame.arbitration_id == 0x266 and elapsed >= 40:
-            return
+            return True, iter(())
+        return False, self._marked_samples(frame, elapsed)
 
+    def _marked_samples(self, frame, elapsed):
+        ts = frame.timestamp
         decoded = self.dbc.decode_message(
             frame.arbitration_id, frame.data, decode_choices=True
         )
@@ -102,11 +113,13 @@ class FrameMapper:
             value = CONVERTERS[definition["datatype"]](value)
             if self.scenario == "missing" and path == GEAR_PATH:
                 continue
+            mark = ""
             if self.scenario in ("out_of_range", "combined") and path == SPEED_PATH:
                 if 30 <= elapsed < 31:
                     value = 999.0
+                    mark = "x"
             self.last_sent[path] = ts
             sample_ts = ts
             if self.rng is not None:
-                value, sample_ts = self._noisy_sample(path, value, ts)
-            yield {"path": path, "value": value, "ts": sample_ts}
+                value, sample_ts, mark = self._noisy_sample(path, value, ts)
+            yield {"path": path, "value": value, "ts": sample_ts}, mark

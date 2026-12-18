@@ -12,6 +12,7 @@ services:
     volumes:
       - ./data:/data:ro
       - ./expected.json:/app/expected.json:ro
+      - ./out:/out
     depends_on:
       tests:
         condition: service_healthy

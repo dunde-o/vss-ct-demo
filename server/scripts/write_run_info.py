@@ -37,7 +37,7 @@ def main():
     args = parser.parse_args()
     status = git("status", "--porcelain")
     info = {
-        "commit": git("rev-parse", "--short", "HEAD"),
+        "commit": git("log", "-1", "--format=%h"),
         "dirty": bool(status),
         "started_at": args.started_at,
         "finished_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
