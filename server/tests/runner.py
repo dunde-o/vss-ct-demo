@@ -8,6 +8,8 @@ from pathlib import Path
 
 import zenoh
 
+from controls import DRIVES_DIR, load_controls
+from expect import expected_verdicts
 from judge import INVALID_JSON, build_report, format_error, is_finite_number
 from mapping import load_definitions, load_scenarios
 
@@ -25,10 +27,10 @@ def _parse_payload(raw):
     return json.loads(raw, parse_constant=_reject_constant)
 
 
-def receive(signals, control, speed):
+def receive(signals, control, speed, *, require_injected=False, recording_seconds=RECORDING_SECONDS):
     messages = []
     end = None
-    deadline = time.monotonic() + RECORDING_SECONDS / speed + TIMEOUT_MARGIN_SECONDS
+    deadline = time.monotonic() + recording_seconds / speed + TIMEOUT_MARGIN_SECONDS
     READY_FILE.touch()
     while time.monotonic() < deadline:
         if end is None and (event := control.try_recv()) is not None:
@@ -40,6 +42,8 @@ def receive(signals, control, speed):
                 or (end.get("first_ts") is not None and not is_finite_number(end["first_ts"]))
             ):
                 raise ValueError("종료 표식의 시각 또는 발행 개수 형식이 잘못됐습니다.")
+            if (require_injected or "injected" in end) and not isinstance(end.get("injected"), dict):
+                raise ValueError("종료 표식의 injected는 JSON 객체여야 합니다.")
             deadline = time.monotonic() + 1
 
         sample = signals.try_recv()
@@ -103,6 +107,15 @@ def main():
     if not is_finite_number(speed) or speed <= 0:
         raise SystemExit("SPEED는 유한한 양수여야 합니다.")
     definitions = load_definitions()
+    recording_seconds = RECORDING_SECONDS
+    drive = DRIVES_DIR / f"{scenario}.jsonl"
+    if drive.is_file():
+        try:
+            _, ticks, _ = load_controls(drive, definitions)
+            recording_seconds = ticks / 100 + 1  # 주행 끝의 결함 유지 시간을 포함한다.
+        except ValueError:
+            # provider에서 조작 파일 오류를 보고한다.
+            pass
     project_ranges = json.loads(Path("expectations.json").read_text(encoding="utf-8"))["signals"]
     endpoint = os.environ.get("ZENOH_CONNECT", "tcp/zenohd:7447")
     config = zenoh.Config.from_json5(json.dumps({
@@ -113,11 +126,15 @@ def main():
     with zenoh.open(config) as session:
         signals = session.declare_subscriber("Vehicle/**")
         control = session.declare_subscriber("ct/control/end")
-        messages, end = receive(signals, control, speed)
+        messages, end = receive(
+            signals, control, speed, require_injected=True, recording_seconds=recording_seconds,
+        )
 
     report, grouped = build_report(
         scenario, ((key, payload) for key, payload, _ in messages), end, definitions, project_ranges,
     )
+    report["injected"] = end["injected"] if end is not None else {}
+    report["expected_rule"] = expected_verdicts(report["injected"], report["published"], definitions)
     output = Path("/out") / scenario
     output.mkdir(parents=True, exist_ok=True)
     _write_signals(output / "signals.json", grouped)

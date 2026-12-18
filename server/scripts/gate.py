@@ -23,10 +23,10 @@ def read_verdicts(scenario):
             raise ValueError("네 검사 이름이 일치해야 합니다.")
         if any(verdict not in VERDICTS for verdict in verdicts.values()):
             raise ValueError("지원하지 않는 검사 판정")
-        return verdicts
+        return verdicts, report.get("expected_rule")
     except (OSError, ValueError, TypeError, KeyError):
         print(f"{scenario}: 판정 파일이 없거나 형식이 잘못됐습니다.", file=sys.stderr)
-        return {}
+        return {}, None
 
 
 def load_expected():
@@ -50,7 +50,8 @@ def main():
     ]
     matched = True
     for scenario, expected_checks in expected.items():
-        actual_checks = read_verdicts(scenario)
+        actual_checks, expected_rule = read_verdicts(scenario)
+        rule_checks = expected_rule if isinstance(expected_rule, dict) else {}
         cells = [scenario]
         for name in CHECKS:
             actual = actual_checks.get(name, "없음")
@@ -58,7 +59,14 @@ def main():
             if actual != target:
                 matched = False
                 actual = f"{actual} (기대 {target})"
+            if rule_checks.get(name) != target:
+                matched = False
+                print(f"{scenario}/{name}: 기대 규칙 {rule_checks.get(name, '없음')} (기대 {target})",
+                      file=sys.stderr)
             cells.append(actual)
+        for name in sorted(rule_checks.keys() - expected_checks.keys()):
+            matched = False
+            print(f"{scenario}/{name}: 기대 규칙에만 있는 검사", file=sys.stderr)
         rows.append("| " + " | ".join(cells) + " |")
     table = "\n".join(rows)
     print(table)
