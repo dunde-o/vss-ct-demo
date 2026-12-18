@@ -9,4 +9,4 @@
 This directory contains third-party data. `candump-60s.log` was modified by this
 project: it is an excerpt (seconds 28 to 88 from the first frame) of `candump.log`
 from Eclipse KUKSA CAN Provider. The other files are unmodified. Sources, commit and
-licenses are listed in `../NOTICE`.
+licenses are listed in `../../NOTICE`.

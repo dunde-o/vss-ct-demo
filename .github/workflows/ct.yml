@@ -15,6 +15,7 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: server
     steps:
       - name: 체크아웃
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,14 +52,14 @@ jobs:
           name: ct-results
           retention-days: 14
           path: |
-            out/run.json
-            out/gate-summary.md
-            out/normal/
-            out/drop/
-            out/out_of_range/
-            out/missing/
-            out/bad_format/
-            out/noise/
-            out/noise_heavy/
-            out/combined/
+            server/out/run.json
+            server/out/gate-summary.md
+            server/out/normal/
+            server/out/drop/
+            server/out/out_of_range/
+            server/out/missing/
+            server/out/bad_format/
+            server/out/noise/
+            server/out/noise_heavy/
+            server/out/combined/
           if-no-files-found: warn

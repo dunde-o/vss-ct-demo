@@ -1,6 +1,6 @@
 # 원본 다운로드(전체 기록 9.2MB 등)는 저장소에 넣지 않는다. NOTICE의 커밋에서 다시 받을 수 있다.
-data/raw/
-out/
+server/data/raw/
+server/out/
 node_modules/
 dist/
 .vercel/
