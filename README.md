@@ -1,17 +1,32 @@
 # vss-ct-demo
 
+실차 CAN 기록을 VSS 신호로 바꿔 Zenoh로 보내고, 테스트 컨테이너가 받은 신호를 검사해 판정하는 작은 지속 테스트(CT) 데모다. 일부러 결함을 넣은 시나리오가 기대한 검사에서만 실패하는지까지 자동으로 확인한다.
+
+## 구성
+
+| 경로 | 내용 |
+| --- | --- |
+| `server/` | 도커 쪽 전부. provider(CAN을 VSS로 바꿔 보내고 결함을 넣음), tests(검사 4종으로 판정), gateway(웹이 붙는 입구), 시나리오와 기대표, 실행 스크립트 |
+| `web/` | Next.js 화면. 결과(`/`)와 운전(`/drive`) |
+| `.github/workflows/ct.yml` | `server/`가 바뀐 main push에서 단위 테스트, 시나리오 8개, 게이트를 돌리고 통과하면 이미지를 올린다 |
+
 ## 실행
 
 필요한 것: Docker(Compose v2 포함), python3. 호스트에서 도는 스크립트는 파이썬 표준 라이브러리만 쓴다.
 
+### 시나리오와 게이트
+
 ```sh
+(
+cd server
 scripts/run-all.sh             # 시나리오 8개를 차례로 돌리고 게이트로 판정한다
-python3 scripts/export_web.py  # out/의 결과를 web/public/runs/로 내보낸다
+python3 scripts/export_web.py  # out/의 결과를 ../web/public/runs/로 내보낸다
+)
 ```
 
 - 한 번에 하나만 실행한다. compose 프로젝트 이름(`vss-ct-demo`)과 provider 컨테이너 이름이 고정돼 있다.
 - 기록은 기본 10배속으로 재생한다. `SPEED=1 scripts/run-all.sh`처럼 바꿀 수 있다.
-- 결과는 `out/<시나리오>/`에 남는다. 게이트는 실제 판정이 `expected.json`과 같으면 통과다.
+- 결과는 `server/out/<시나리오>/`에 남는다. 게이트는 실제 판정이 `expected.json`과 같으면 통과다.
 
 ### 결과 화면
 
@@ -22,6 +37,30 @@ cd web
 pnpm install
 pnpm dev   # http://localhost:3000
 ```
+
+첫 화면은 `web/public/runs`의 정적 JSON만 읽으므로 gateway 없이도 열린다.
+
+### gateway와 운전 화면
+
+```sh
+cp server/.env.example server/.env    # GATEWAY_KEY, DRIVE_PASSWORD, ALLOWED_ORIGINS(http://localhost:3000)를 채운다
+docker compose -f server/compose.live.yaml up -d --build   # 127.0.0.1:8080
+cp web/.env.example web/.env.local    # 같은 GATEWAY_KEY와 로컬 주소를 채운다
+(cd web && pnpm dev)                  # http://localhost:3000/drive
+```
+
+- gateway는 `X-Gateway-Key` 헤더가 맞는 HTTP 요청에만 답하고, 나머지는 본문 없는 404로 답한다. 키는 Next 서버 쪽 Route Handler만 들고 있다.
+- WebSocket은 로그인 토큰과 허용 Origin이 맞아야 열린다.
+
+### 이미지
+
+```sh
+server/scripts/images.sh build            # provider, tests, gateway
+server/scripts/images.sh push gateway     # 이름을 주면 그것만
+```
+
+- `REGISTRY`(기본 `ghcr.io/dunde-o`), `TAG`(기본 커밋 해시 12자리), `ALSO_LATEST=1`, `PLATFORM`으로 바꾼다.
+- 커밋되지 않은 변경이 있으면 올리지 않는다.
 
 ## 신호 표
 
@@ -50,10 +89,10 @@ pnpm dev   # http://localhost:3000
 | noise_heavy | 변환 뒤 | 전체 기록에서 속도와 모터 출력 표본을 각각 3% 확률로 골라 속도에 400 km/h, 출력에 ±800 kW를 더한다. | 값 범위만 실패 |
 | combined | 변환 앞과 뒤 | 40초부터 0x266 프레임을 버리고, 30~31초 구간 속도를 999.0 km/h로 바꾸며, 30초에 형식이 깨진 메시지 5개를 보낸다. | 값 범위·간격·형식 실패 |
 
-- 화면이 쓰는 시나리오 설명은 `scenarios.json`에 있다.
+- 화면이 쓰는 시나리오 설명은 `server/scenarios.json`에 있다.
 - 표본이 없는 신호는 도착 검사가 잡고 간격 검사는 건너뛴다.
 - 무작위는 고정 seed라 결과가 매번 같다.
 
 ## 출처와 라이선스
 
-CAN 기록, DBC, VSS 매핑은 외부 프로젝트에서 가져왔다. 출처, 커밋, 라이선스는 `NOTICE`에, 바꾼 파일은 `data/README.md`에 적었다.
+CAN 기록, DBC, VSS 매핑은 외부 프로젝트에서 가져왔다. 출처, 커밋, 라이선스는 `NOTICE`에, 바꾼 파일은 `server/data/README.md`에 적었다.
