@@ -1,0 +1,6 @@
+{"seed":2026121802,"epoch":1767225600.0,"max_s":20,"missing":[],"noise":false}
+{"tick":100,"gear":"D","throttle":1}
+{"tick":500,"faults":{"drop":[599],"drop_p":0,"range_p":0,"format_p":0,"noise":false}}
+{"tick":700,"faults":{"drop":[],"drop_p":0,"range_p":0,"format_p":0,"noise":false}}
+{"tick":900,"shots":{"range":1,"format":0}}
+{"tick":1200,"shots":{"range":1,"format":1}}

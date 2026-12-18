@@ -143,7 +143,10 @@ def build(out, dest, expected, scenarios, can, replays):
         report_path = out / name / "report.json"
         if not report_path.is_file():
             continue
-        reports[name] = read_json(report_path)
+        report = read_json(report_path)
+        report.pop("injected", None)
+        report.pop("expected_rule", None)
+        reports[name] = report
         shutil.copyfile(out / name / "signals.json", dest / name / "signals.json")
         containers = mask_addresses(read_json(out / name / "containers.json"))
         (dest / name / "containers.json").write_text(
@@ -216,6 +219,9 @@ def main():
     args = parser.parse_args()
     expected = read_json(ROOT / "expected.json")
     scenarios = read_json(ROOT / "scenarios.json")
+    scripted = {name for name in expected if (ROOT / "drives" / f"{name}.jsonl").is_file()}
+    expected = {name: checks for name, checks in expected.items() if name not in scripted}
+    scenarios = {name: info for name, info in scenarios.items() if name not in scripted}
     if list(scenarios) != list(expected):
         print("scenarios.json과 expected.json의 시나리오 키가 다릅니다.", file=sys.stderr)
         return 1

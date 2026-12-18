@@ -6,5 +6,7 @@
   "bad_format":   {"arrival": "pass", "range": "pass", "interval": "pass", "format": "fail"},
   "noise":        {"arrival": "pass", "range": "pass", "interval": "pass", "format": "pass"},
   "noise_heavy":  {"arrival": "pass", "range": "fail", "interval": "pass", "format": "pass"},
-  "combined":     {"arrival": "pass", "range": "fail", "interval": "fail", "format": "fail"}
+  "combined":     {"arrival": "pass", "range": "fail", "interval": "fail", "format": "fail"},
+  "drive_clean":  {"arrival": "pass", "range": "pass", "interval": "pass", "format": "pass"},
+  "drive_faults": {"arrival": "pass", "range": "fail", "interval": "fail", "format": "fail"}
 }

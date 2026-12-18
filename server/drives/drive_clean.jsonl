@@ -1,0 +1,7 @@
+{"seed":2026121801,"epoch":1767225600.0,"max_s":30,"missing":[],"noise":false}
+{"tick":100,"gear":"D","throttle":1}
+{"tick":600,"throttle":0}
+{"tick":1000,"brake":1}
+{"tick":1400,"gear":"R","throttle":0.35,"brake":0}
+{"tick":1600,"throttle":0,"brake":1}
+{"tick":1800,"gear":"P","brake":0}
