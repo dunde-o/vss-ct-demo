@@ -1,0 +1,64 @@
+name: ct
+
+'on':
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ct:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 체크아웃
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 도구 버전 출력
+        run: |
+          docker version
+          docker compose version
+          python3 --version
+
+      - name: 단위 테스트
+        run: |
+          mkdir -p out
+          docker compose build provider
+          docker compose run --rm --no-deps -T provider python -m pytest -q test_mapping.py
+          docker compose build tests
+          docker compose run --rm --no-deps -T tests python -m pytest -q test_judge.py
+
+      - name: 시나리오와 게이트
+        run: |
+          status=0
+          scripts/run-all.sh || status=$?
+          if [[ -s "$GITHUB_STEP_SUMMARY" ]]; then
+            cp -- "$GITHUB_STEP_SUMMARY" out/gate-summary.md
+          fi
+          exit "$status"
+
+      - name: 결과 올리기
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ct-results
+          retention-days: 14
+          path: |
+            out/run.json
+            out/gate-summary.md
+            out/normal/
+            out/drop/
+            out/out_of_range/
+            out/missing/
+            out/bad_format/
+            out/noise/
+            out/noise_heavy/
+            out/combined/
+          if-no-files-found: warn
