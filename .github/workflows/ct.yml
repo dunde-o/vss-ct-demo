@@ -35,9 +35,9 @@ jobs:
         run: |
           mkdir -p out
           docker compose build provider
-          docker compose run --rm --no-deps -T provider python -m pytest -q test_mapping.py
+          docker compose run --rm --no-deps -T provider python -m pytest -q test_mapping.py test_vehicle.py test_faults.py
           docker compose build tests
-          docker compose run --rm --no-deps -T tests python -m pytest -q test_judge.py
+          docker compose run --rm --no-deps -T tests python -m pytest -q test_judge.py test_expect.py
           docker build --target test -t vss-ct-gateway:ci ./gateway
           docker run --rm vss-ct-gateway:ci python -m pytest -q -p no:cacheprovider -o asyncio_default_fixture_loop_scope=function test_gateway.py
 
@@ -67,6 +67,8 @@ jobs:
             server/out/noise/
             server/out/noise_heavy/
             server/out/combined/
+            server/out/drive_clean/
+            server/out/drive_faults/
           if-no-files-found: warn
 
   images:
