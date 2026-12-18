@@ -5,6 +5,8 @@ node_modules/
 dist/
 .vercel/
 .env*
+!.env.example
+!**/.env.example
 .DS_Store
 __pycache__/
 .pytest_cache/

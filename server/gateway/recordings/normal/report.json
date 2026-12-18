@@ -1,0 +1,46 @@
+{
+  "scenario": "normal",
+  "published": {
+    "Vehicle.Speed": 539,
+    "Vehicle.Powertrain.ElectricMotor.Power": 570,
+    "Vehicle.Powertrain.Transmission.CurrentGear": 570,
+    "Vehicle.Powertrain.Transmission.IsParkLockEngaged": 570,
+    "Vehicle.Cabin.Infotainment.HMI.SpeedUnit": 539
+  },
+  "received": {
+    "Vehicle.Speed": 539,
+    "Vehicle.Powertrain.ElectricMotor.Power": 570,
+    "Vehicle.Powertrain.Transmission.CurrentGear": 570,
+    "Vehicle.Powertrain.Transmission.IsParkLockEngaged": 570,
+    "Vehicle.Cabin.Infotainment.HMI.SpeedUnit": 539
+  },
+  "malformed": 0,
+  "first_ts": 1597242930.652423,
+  "last_ts": 1597242990.616634,
+  "checks": [
+    {
+      "name": "arrival",
+      "verdict": "pass",
+      "reason": "",
+      "failed_signals": []
+    },
+    {
+      "name": "range",
+      "verdict": "pass",
+      "reason": "",
+      "failed_signals": []
+    },
+    {
+      "name": "interval",
+      "verdict": "pass",
+      "reason": "",
+      "failed_signals": []
+    },
+    {
+      "name": "format",
+      "verdict": "pass",
+      "reason": "",
+      "failed_signals": []
+    }
+  ]
+}

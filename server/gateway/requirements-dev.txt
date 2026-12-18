@@ -1,0 +1,9 @@
+# pytest와 aiohttp 단위 테스트 의존성 (Python 3.12 pip freeze)
+-r requirements.txt
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0
+pytest==9.2.0
+pytest-aiohttp==1.1.1
+pytest-asyncio==1.5.0

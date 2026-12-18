@@ -1,0 +1,52 @@
+{
+  "scenario": "combined",
+  "published": {
+    "Vehicle.Speed": 539,
+    "Vehicle.Powertrain.ElectricMotor.Power": 381,
+    "Vehicle.Powertrain.Transmission.CurrentGear": 570,
+    "Vehicle.Powertrain.Transmission.IsParkLockEngaged": 570,
+    "Vehicle.Cabin.Infotainment.HMI.SpeedUnit": 539
+  },
+  "received": {
+    "Vehicle.Speed": 539,
+    "Vehicle.Powertrain.ElectricMotor.Power": 381,
+    "Vehicle.Powertrain.Transmission.CurrentGear": 570,
+    "Vehicle.Powertrain.Transmission.IsParkLockEngaged": 570,
+    "Vehicle.Cabin.Infotainment.HMI.SpeedUnit": 539
+  },
+  "malformed": 5,
+  "first_ts": 1597242930.652423,
+  "last_ts": 1597242990.586336,
+  "checks": [
+    {
+      "name": "arrival",
+      "verdict": "pass",
+      "reason": "",
+      "failed_signals": []
+    },
+    {
+      "name": "range",
+      "verdict": "fail",
+      "reason": "Vehicle.Speed 999.0 값이 범위 0~300 밖",
+      "failed_signals": [
+        "Vehicle.Speed"
+      ]
+    },
+    {
+      "name": "interval",
+      "verdict": "fail",
+      "reason": "Vehicle.Powertrain.ElectricMotor.Power 마지막 표본 40.0초, 종료보다 19.9초 이르게 끊김",
+      "failed_signals": [
+        "Vehicle.Powertrain.ElectricMotor.Power"
+      ]
+    },
+    {
+      "name": "format",
+      "verdict": "fail",
+      "reason": "깨진 메시지 5개 (JSON 파싱 오류 1개, 누락 키 ts 1개, 누락 키 value 1개, Zenoh 키와 path 불일치 1개, JSON 객체 아님 1개)",
+      "failed_signals": [
+        "Vehicle.Speed"
+      ]
+    }
+  ]
+}

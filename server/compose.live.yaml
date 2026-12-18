@@ -1,0 +1,33 @@
+name: vss-ct-live
+services:
+  gateway:
+    build: ./gateway
+    env_file: .env
+    environment:
+      COMMIT: ${COMMIT:-dev}
+    ports: ["127.0.0.1:8080:8080"]
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import os
+          from urllib.request import Request, urlopen
+          request = Request("http://127.0.0.1:8080/healthz", headers={"X-Gateway-Key": os.environ["GATEWAY_KEY"]})
+          with urlopen(request, timeout=2) as response:
+              assert response.status == 200
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  gateway-smoke:
+    profiles: [smoke]
+    build:
+      context: ./gateway
+      target: test
+    env_file: .env
+    network_mode: service:gateway
+    command: ["python", "smoke.py"]
