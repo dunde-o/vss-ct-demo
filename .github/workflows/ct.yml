@@ -3,7 +3,10 @@ name: ct
 'on':
   push:
     branches: [main]
+    paths: ['server/**', '.github/workflows/ct.yml']
   workflow_dispatch:
+
+concurrency: {group: "ct-${{ github.ref }}", cancel-in-progress: false}
 
 permissions:
   contents: read
@@ -35,6 +38,8 @@ jobs:
           docker compose run --rm --no-deps -T provider python -m pytest -q test_mapping.py
           docker compose build tests
           docker compose run --rm --no-deps -T tests python -m pytest -q test_judge.py
+          docker build --target test -t vss-ct-gateway:ci ./gateway
+          docker run --rm vss-ct-gateway:ci python -m pytest -q -p no:cacheprovider -o asyncio_default_fixture_loop_scope=function test_gateway.py
 
       - name: 시나리오와 게이트
         run: |
@@ -63,3 +68,21 @@ jobs:
             server/out/noise_heavy/
             server/out/combined/
           if-no-files-found: warn
+
+  images:
+    needs: ct
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions: {contents: read, packages: write}
+    steps:
+      - name: 체크아웃
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 이미지 빌드와 업로드
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          ALSO_LATEST=1 server/scripts/images.sh build && ALSO_LATEST=1 server/scripts/images.sh push
