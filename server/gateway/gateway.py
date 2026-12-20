@@ -88,7 +88,7 @@ class Recording:
         verdicts = {check["name"]: check["verdict"] for check in self.checks}
         self.gate = "pass" if verdicts == self.expected else "fail"
 
-        # export_web.py가 시작 시각을 뺀 초를 저장합니다. 정수 밀리초로 구간을 나눕니다.
+        # 녹화 데이터는 시작 시각을 뺀 초로 저장돼 있습니다. 정수 밀리초로 구간을 나눕니다.
         frames = [
             [*frame, action] for frame, action in zip(can["frames"], replay["actions"], strict=True)
         ]
