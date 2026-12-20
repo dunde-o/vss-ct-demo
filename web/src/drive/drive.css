@@ -1,0 +1,123 @@
+/* 운전 화면: 왼쪽 입력 콘솔(어두움) + 오른쪽 출력 기록지(밝음). 토큰은 styles.css. */
+.drive {
+  height: 100dvh; overflow: hidden; overscroll-behavior: none; position: relative;
+  display: grid; grid-template-columns: 340px minmax(0, 1fr); grid-template-rows: 48px minmax(0, 1fr);
+}
+.status { grid-column: 1 / -1; padding: 0 24px; }
+.status {
+  display: flex; align-items: center; gap: 8px; position: relative; font-size: 14px;
+  border-bottom: 1.5px solid var(--ink);
+}
+.status .end { height: 44px; padding: 0 4px; font-size: 14px; font-weight: 500; min-width: 72px; text-align: left; }
+.status .mid { flex: 1; text-align: center; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.status .mid b { color: var(--ink); font-weight: 500; }
+.status .clock { font-family: var(--mono); font-size: 14px; white-space: nowrap; }
+.status .clock.late { font-weight: 700; }
+.status .warn { color: var(--fault-ink); font-weight: 500; }
+.status .progress { position: absolute; left: 0; bottom: -1.5px; height: 2px; background: var(--ink); }
+
+/* 출력 기록지 */
+.out { grid-column: 2; background: var(--bg); min-width: 0; min-height: 0; overflow: hidden; padding: 12px 24px; display: grid; gap: 10px; grid-template-rows: 18px 28px 112px clamp(224px, 33dvh, 288px) minmax(0, 1fr); }
+.tag { display: flex; align-items: baseline; gap: 10px; font-size: 12px; letter-spacing: 0.08em; white-space: nowrap; }
+.tag b { font-weight: 700; }
+.out .tag { color: var(--ink-3); }
+.out .tag b { color: var(--ink); }
+.flow { display: flex; align-items: center; min-width: 0; overflow: hidden; border: 1px solid var(--line); background: var(--surface-2); font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.flow .st { display: flex; align-items: baseline; gap: 6px; padding: 0 10px; min-width: 0; flex: 0 1 auto; }
+.flow .st b { color: var(--ink); font-weight: 500; }
+.flow .st .mono { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
+.flow .arr { color: var(--ink-3); font-family: var(--mono); flex: none; }
+.flow .st.bad b, .flow .st.bad .mono { color: var(--fault-ink); }
+.flow .st.bad .mono { font-weight: 500; }
+.logs { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.9fr); gap: 16px; min-height: 0; }
+
+.gauges { display: grid; grid-template-columns: 1.8fr 1.4fr 0.6fr 0.9fr 1.8fr; border-bottom: 1px solid var(--line); }
+.gauge { padding: 8px 6px 0; border-right: 1px solid var(--line); position: relative; min-width: 0; overflow: hidden; }
+.gauge:last-child { border-right: 0; }
+.gauge .name { font-family: var(--mono); font-size: 12px; color: var(--ink-3); white-space: nowrap; display: flex; gap: 4px; align-items: center; }
+.gauge .val { font-family: var(--mono); font-size: 24px; line-height: 40px; height: 40px; white-space: nowrap; }
+.gauge.speed .val { font-size: 36px; }
+.gauge.park { padding-left: 4px; padding-right: 4px; }
+.gauge.park .val, .gauge.unit .val { font-size: 12px; }
+.gauge .op { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 16px; line-height: 16px; }
+.gauge .op .mono { font-size: 12px; }
+.gauge .bar { position: absolute; left: 6px; right: 6px; bottom: 8px; height: 8px; border: 1px solid var(--ink-3); }
+.gauge .bar i { display: block; height: 100%; background: var(--ink); transform-origin: left; transition: transform 100ms linear; }
+.gauge .val .hit { background: var(--fault); color: #fff; padding: 0 4px; }
+.gauge.silent { background-image: repeating-linear-gradient(45deg, rgba(194, 65, 12, 0.18) 0 2px, transparent 2px 7px); }
+.gauge.silent .op { color: var(--fault-ink); font-weight: 500; }
+.gauge.stale { outline: 1px dashed var(--ink-3); outline-offset: -3px; }
+.gauge .diamond { width: 7px; height: 7px; background: var(--fault); transform: rotate(45deg); display: inline-block; }
+.parkbox { width: 8px; height: 8px; border: 1px solid var(--ink); display: inline-block; }
+.parkbox.on { background: var(--ink); }
+
+.chart { position: relative; border-bottom: 1px solid var(--line); }
+.chart canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+.pane { overflow: hidden; background: var(--plot); border: 1px solid var(--line); min-height: 0; min-width: 0; }
+.pane .phead {
+  display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px; background: var(--bg);
+  border-bottom: 1.5px solid var(--ink); font-size: 14px; font-weight: 500; white-space: nowrap;
+}
+.pane .phead .dim { font-weight: 400; font-size: 12px; }
+.pane .phead .tools { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--ink-2); display: flex; gap: 8px; }
+.pane .phead .tools button { font-size: 12px; padding: 0 4px; }
+.pane .phead .tools button[aria-disabled='true'] { opacity: 0.45; cursor: default; }
+.pane .phead .tools .on { color: var(--ink); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+.pane { display: flex; flex-direction: column; }
+.rows { font-family: var(--mono); font-size: 12px; flex: 1; min-height: 0; overflow: hidden; }
+.rows.paused { overflow-y: auto; }
+.row { height: 22px; line-height: 22px; display: flex; gap: 8px; padding: 0 6px; white-space: nowrap; border-bottom: 1px solid #EDF0F3; }
+.row .id { width: 26px; font-weight: 500; }
+.row .hz { width: 56px; flex: none; text-align: right; }
+.row .hz.cut { color: var(--fault-ink); font-weight: 500; }
+.row .bytes b { font-weight: 700; }
+.row .bytes span { color: var(--ink-2); }
+.row .act { margin-left: auto; }
+.row .act .drop { background: var(--fault); color: #fff; padding: 0 3px; }
+.row .sig { width: 132px; flex: none; overflow: hidden; text-overflow: ellipsis; }
+.row .v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row .raw { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row .v .hit { background: var(--fault); color: #fff; padding: 0 3px; }
+.row .rate { width: 36px; flex: none; text-align: right; color: var(--ink-2); }
+.row .ts { flex: none; margin-left: auto; color: var(--ink-2); }
+.row.fold { color: var(--ink-3); }
+.row.bad { color: var(--fault-ink); }
+.row.shelf { background: var(--fault-soft); box-shadow: inset 3px 0 0 var(--fault); }
+.row.ev .t { min-width: 64px; flex: none; color: var(--ink-2); }
+.row.ev .k { width: 30px; color: var(--fault-ink); font-family: var(--sans); font-weight: 500; }
+.row.ev .msg { overflow: hidden; text-overflow: ellipsis; font-family: var(--sans); }
+.empty { font-family: var(--sans); font-size: 12px; color: var(--ink-3); text-align: center; padding-top: 24px; }
+.detsum { font-size: 12px; color: var(--ink-2); padding: 8px; border-bottom: 1px solid var(--line); }
+.detsum b { font-family: var(--mono); color: var(--ink); font-weight: 500; }
+.lagnote { font-size: 12px; color: var(--ink-2); padding: 2px 8px; background: var(--surface-2); }
+
+.btn { height: 48px; border: 1px solid var(--ink-3); border-radius: var(--radius); background: var(--bg); font-size: 16px; padding: 0 16px; display: grid; place-items: center; text-decoration: none; color: var(--ink); }
+.btn.primary { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 500; }
+.btn.wide { width: 100%; }
+.muted { opacity: 0.5; }
+
+/* 1280~1439: 입력 콘솔 열을 줄이고 창 안 간격을 좁혀 CAN 줄이 잘리지 않게 한다. */
+@media (max-width: 1439px) {
+  .drive { grid-template-columns: 320px minmax(0, 1fr); }
+  .out { padding: 12px 16px; }
+  .logs { gap: 12px; }
+  .row { gap: 6px; padding: 0 4px; }
+  .row .hz { width: 54px; }
+  .row .sig { width: 124px; }
+  .pane .phead .dim { display: none; }
+}
+
+/* 높이 820 이하: 그래프와 줄 간격을 줄여 세 창이 각각 8줄 이상 보이게 한다. */
+@media (max-height: 820px) {
+  .out { grid-template-rows: 18px 28px 104px clamp(224px, 30dvh, 288px) minmax(0, 1fr); gap: 8px; }
+}
+
+/* 1024~1279: 한 화면에 다 넣지 않고 창을 아래로 내린다(세로로 스크롤). */
+@media (max-width: 1279px) {
+  .drive { height: auto; min-height: 100dvh; overflow: visible; grid-template-columns: 300px minmax(0, 1fr); grid-template-rows: 48px auto; }
+  .out { grid-template-rows: 18px 28px 112px 260px auto; }
+  .logs { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .logs .pane { height: 340px; }
+  .logs .pane.det { grid-column: 1 / -1; }
+}

@@ -1,0 +1,45 @@
+/* 결과지와 문서형 화면. 시안 E(PC). */
+.page { max-width: 1280px; margin: 0 auto; padding: 0 24px 64px; }
+.rhead { padding: 24px 0 12px; border-bottom: 1.5px solid var(--ink); }
+.rhead h1 { font-size: 24px; font-weight: 700; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; line-height: 1.3; }
+.rhead h1 .mono { font-size: 14px; font-weight: 400; color: var(--ink-2); }
+.rhead .sum { font-family: var(--mono); font-size: 12px; color: var(--ink-2); margin-top: 6px; }
+.rhead .why { font-size: 13px; margin-top: 4px; }
+.honest { font-size: 12px; color: var(--ink-3); padding: 12px 0; }
+.rhead .honest { padding: 4px 0 0; }
+.gate { display: flex; align-items: center; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--line); min-height: 116px; }
+.gate .num { font-family: var(--mono); font-size: 36px; font-weight: 500; white-space: nowrap; }
+.gate .meta { font-size: 12px; color: var(--ink-2); margin-top: 4px; }
+.gate.okbg .badge { background: var(--ok-soft); color: var(--ok); padding: 2px 8px; font-size: 14px; font-weight: 500; }
+.gate.bad .badge { background: var(--ink); color: var(--warn); padding: 2px 8px; font-size: 14px; font-weight: 500; }
+.sec { padding: 16px 0 8px; display: flex; align-items: baseline; gap: 8px; }
+.sec h2 { font-size: 16px; font-weight: 700; }
+.sec .sub { font-size: 12px; color: var(--ink-2); }
+.result-grid { display: grid; grid-template-columns: 5fr 7fr; gap: 32px; align-items: start; }
+.result-grid .left { position: sticky; top: 16px; }
+.cmp { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cmp th { text-align: left; font-size: 12px; font-weight: 500; color: var(--ink-2); padding: 8px 4px; border-bottom: 1.5px solid var(--ink); }
+.cmp td { padding: 8px 4px; border-bottom: 1px solid var(--line); vertical-align: middle; height: 52px; }
+.cmp td.k { font-weight: 500; width: 64px; }
+.cmp td.n { font-family: var(--mono); text-align: right; width: 44px; }
+.cmp td.v { width: 48px; text-align: center; }
+.cmp td.m { width: 34px; text-align: center; }
+.mk-pass { width: 14px; height: 14px; border: 1.5px solid var(--ink-3); border-radius: 50%; display: inline-block; }
+.mk-fail { background: var(--fault); color: #fff; font-size: 12px; font-weight: 500; padding: 2px 6px; white-space: nowrap; }
+.mk-mis { background: var(--ink); color: var(--warn); font-size: 12px; font-weight: 500; padding: 2px 6px; outline: 2px dashed var(--warn); outline-offset: -2px; white-space: nowrap; }
+.mk-ok svg { display: block; margin: 0 auto; }
+.cmp tr.misrow td { background: rgba(255, 212, 59, 0.12); }
+.cmp .misnote td { height: auto; padding: 4px; font-size: 12px; color: var(--ink); }
+.lead2 { font-size: 13px; color: var(--ink-2); padding: 12px 0 4px; }
+.reasons { margin-top: 8px; }
+.reasons li { display: grid; grid-template-columns: 52px 1fr; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.reasons li b { font-weight: 500; }
+.reasons li:has(> span:only-child) { grid-template-columns: 1fr; }
+.actions { display: flex; flex-direction: column; gap: 8px; padding: 16px 0; }
+.rchart { position: relative; height: 288px; border: 1px solid var(--line); }
+.rchart canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cmp .misnote td.note { padding-left: 68px; }
+.gate.neutral .badge { background: var(--surface-2); color: var(--ink); border: 1px solid var(--ink-3); padding: 2px 8px; font-size: 14px; font-weight: 500; }
+.notice { font-size: 13px; color: var(--ink-2); padding: 8px 0; }
+.cmp td.e { color: var(--ink-2); width: 52px; font-size: 13px; white-space: nowrap; }
+.injlist li { display: block; }

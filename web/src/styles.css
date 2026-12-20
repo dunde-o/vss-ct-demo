@@ -1,0 +1,61 @@
+:root {
+  --bg: #F3F5F7;
+  --surface-2: #E6EAEE;
+  --plot: #FBFCFD;
+  --ink: #0F1720;
+  --ink-2: #44505C;
+  --ink-3: #5E6A76;
+  --line: #C9D1D9;
+  --fault: #C2410C;
+  --fault-soft: #FFE9DC;
+  --fault-ink: #9A3408;
+  --ok: #0F6B4F;
+  --ok-soft: #DDF1E9;
+  --warn: #FFD43B;
+  /* 입력 콘솔(어두운 조작면) */
+  --c-bg: #161B21;
+  --c-surf: #1F262E;
+  --c-raise: #28313B;
+  --c-line: #36414D;
+  --c-ink: #E9EEF3;
+  --c-ink-2: #A3AFBB;
+  --c-ink-3: #8794A1;
+  --c-accel: #3FBF94;
+  --c-brake: #D6DDE4;
+  --c-fault: #F2813F;
+  --c-on-fault: #1A0D05;
+  --sans: 'IBM Plex Sans KR', sans-serif;
+  --mono: 'IBM Plex Mono', monospace;
+  --radius: 2px;
+}
+
+* { box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-font-smoothing: antialiased;
+  word-break: keep-all;
+  font-variant-numeric: tabular-nums;
+  -webkit-text-size-adjust: 100%;
+}
+
+h1, h2, h3, p, dl, dd, ul, ol, pre { margin: 0; padding: 0; }
+ul { list-style: none; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: default; }
+button:active:not(:disabled) { transform: scale(0.98); transition: transform 80ms; }
+.mono { font-family: var(--mono); }
+.dim { color: var(--ink-3); }
+
+a { color: var(--ink); text-underline-offset: 3px; }
+
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+

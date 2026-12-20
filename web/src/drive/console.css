@@ -1,0 +1,94 @@
+/* 입력 콘솔: 어두운 조작면. 색은 styles.css의 --c-* 토큰. */
+.console {
+  grid-column: 1; grid-row: 2; background: var(--c-bg); color: var(--c-ink); min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto;
+  padding: 14px 18px; display: flex; flex-direction: column; gap: 12px;
+}
+.console .tag { flex: none; color: var(--c-ink-3); font-size: 12px; letter-spacing: 0.08em; }
+.console .tag b { color: var(--c-ink); }
+.console :focus-visible { outline-color: var(--c-ink); }
+.deck { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; position: relative; }
+.deck.muted { opacity: 0.5; }
+
+.gears { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; height: 48px; }
+.gear {
+  background: var(--c-surf); border: 1px solid var(--c-line); color: var(--c-ink-2); border-radius: var(--radius);
+  font-family: var(--mono); font-size: 18px; font-weight: 500; line-height: 1.1;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0;
+}
+.gear.on { background: var(--c-ink); border-color: var(--c-ink); color: var(--c-bg); }
+.gear.off { color: var(--c-ink-3); }
+.gear small { font-family: var(--sans); font-size: 12px; line-height: 12px; font-weight: 400; color: var(--c-ink-3); }
+.gear.on small { color: var(--c-bg); }
+.gearnote {
+  position: absolute; top: 52px; left: 0; right: 0; z-index: 2; padding: 4px 8px; font-size: 12px;
+  color: var(--c-fault); background: var(--c-raise); border: 1px solid var(--c-line); border-radius: var(--radius);
+}
+
+.pedals { flex: 1; min-height: 120px; display: grid; grid-template-columns: 1fr 1.3fr; gap: 10px; }
+.pedal {
+  position: relative; overflow: hidden; background: var(--c-surf); border: 1px solid var(--c-line); border-radius: var(--radius);
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.pedal .fill { position: absolute; left: 0; right: 0; bottom: 0; }
+.pedal.accel .fill { background: var(--c-accel); }
+.pedal.brake .fill { background: var(--c-brake); }
+.pedal .plabel {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 1; height: 32px; padding: 0 10px; display: flex; align-items: center;
+  justify-content: space-between; font-size: 13px; font-weight: 500; background: var(--c-surf); border-bottom: 1px solid var(--c-line);
+}
+.pedal .plabel .mono { font-size: 12px; font-weight: 400; color: var(--c-ink-2); }
+.pedal .pkey { position: absolute; left: 8px; bottom: 8px; z-index: 1; padding: 1px 6px; font-family: var(--mono); font-size: 12px; color: var(--c-ink-2); background: var(--c-bg); border-radius: var(--radius); }
+
+.fxcol { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fx { background: var(--c-surf); border: 1px solid var(--c-line); border-radius: var(--radius); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.fx.wide { grid-column: span 2; }
+.fx.on { border-color: var(--c-fault); box-shadow: inset 3px 0 0 var(--c-fault); }
+.fx.locked { border-style: dashed; }
+.fx .nm { display: flex; flex-direction: column; font-size: 13px; font-weight: 500; line-height: 1.3; white-space: nowrap; }
+.fx .code { font-family: var(--mono); font-size: 12px; font-weight: 400; color: var(--c-ink-3); }
+.fx .sub { font-size: 12px; color: var(--c-ink-3); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip {
+  font-family: var(--mono); font-size: 12px; height: 24px; padding: 0 7px; display: inline-flex; align-items: center;
+  border: 1px solid var(--c-line); border-radius: var(--radius); color: var(--c-ink-2); background: var(--c-raise);
+}
+.chip.on { background: var(--c-fault); border-color: var(--c-fault); color: var(--c-on-fault); font-weight: 500; }
+/* '끔'이 선택된 상태는 결함이 꺼진 것이라 주황 대신 중립색 테두리로만 표시한다. */
+.chip.on.zero { background: transparent; border-color: var(--c-ink-3); color: var(--c-ink); }
+.sw { width: 40px; height: 22px; border-radius: 11px; background: var(--c-raise); border: 1px solid var(--c-line); position: relative; flex: none; }
+.sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--c-ink-3); }
+.sw.on { background: var(--c-fault); border-color: var(--c-fault); }
+.sw.on::after { left: 20px; background: var(--c-on-fault); }
+.shot { height: 28px; border: 1px solid var(--c-ink-2); border-radius: var(--radius); font-size: 12px; font-weight: 500; color: var(--c-ink); }
+.shot:active { background: var(--c-fault); border-color: var(--c-fault); color: var(--c-on-fault); }
+.keys { flex: none; font-size: 12px; line-height: 16px; color: var(--c-ink-3); }
+
+/* 준비·관전·연결 상태 패널: 같은 콘솔 안에 콘솔 색으로 그린다. */
+.console .panel { flex: none; background: var(--c-surf); border: 1px solid var(--c-line); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
+.console .panel h3 { font-size: 16px; font-weight: 500; color: var(--c-ink); }
+.console .panel p { font-size: 14px; color: var(--c-ink-2); }
+.console .panel .small { font-size: 12px; color: var(--c-ink-3); }
+.console .panel .dim { color: var(--c-ink-3); }
+.console .field { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; }
+.console .field select { font: inherit; font-size: 14px; height: 40px; border: 1px solid var(--c-line); background: var(--c-raise); border-radius: var(--radius); padding: 0 8px; color: var(--c-ink); }
+.console .btn { background: var(--c-raise); border-color: var(--c-line); color: var(--c-ink); }
+.console .btn.primary { background: var(--c-ink); border-color: var(--c-ink); color: var(--c-bg); }
+.console .btn:disabled { opacity: 0.5; }
+
+@media (max-height: 820px) {
+  .console { gap: 8px; padding: 12px 18px; }
+  .deck { gap: 8px; }
+  .gears { height: 44px; }
+  .pedals { min-height: 96px; }
+  .fxcol { gap: 6px; }
+  .fx { padding: 6px 10px; gap: 4px; }
+  .gearnote { top: 48px; }
+}
+@media (max-width: 1279px) {
+  .console { grid-column: 1; }
+  .pedals { max-height: 360px; }
+}
+
+.idrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.chips .rl { font-size: 12px; color: var(--c-ink-3); align-self: center; margin-right: 2px; }
+.deck.ghost { flex: none; opacity: 0.45; }
