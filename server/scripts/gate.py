@@ -45,28 +45,35 @@ def main():
         print("\n".join(expected))
         return 0
     rows = [
-        "| 시나리오 | " + " | ".join(CHECKS) + " |",
-        "| --- | --- | --- | --- | --- |",
+        "fail 칸은 일부러 넣은 고장을 검사가 잡아낸 결과다. 모든 줄이 '일치'여야 게이트를 통과한다.",
+        "",
+        "| 시나리오 | " + " | ".join(CHECKS) + " | 기대 | 일치 |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     matched = True
     for scenario, expected_checks in expected.items():
         actual_checks, expected_rule = read_verdicts(scenario)
         rule_checks = expected_rule if isinstance(expected_rule, dict) else {}
         cells = [scenario]
+        row_ok = True
         for name in CHECKS:
             actual = actual_checks.get(name, "없음")
             target = expected_checks[name]
             if actual != target:
-                matched = False
+                row_ok = False
                 actual = f"{actual} (기대 {target})"
             if rule_checks.get(name) != target:
-                matched = False
+                row_ok = False
                 print(f"{scenario}/{name}: 기대 규칙 {rule_checks.get(name, '없음')} (기대 {target})",
                       file=sys.stderr)
             cells.append(actual)
         for name in sorted(rule_checks.keys() - expected_checks.keys()):
-            matched = False
+            row_ok = False
             print(f"{scenario}/{name}: 기대 규칙에만 있는 검사", file=sys.stderr)
+        failing = [name for name in CHECKS if expected_checks[name] == "fail"]
+        cells.append(" · ".join(failing) + " fail" if failing else "모두 pass")
+        cells.append("일치" if row_ok else "불일치")
+        matched = matched and row_ok
         rows.append("| " + " | ".join(cells) + " |")
     table = "\n".join(rows)
     print(table)
