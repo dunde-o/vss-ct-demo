@@ -641,3 +641,17 @@ async def test_live_bad_gear_rejection_is_ignored(live_bridge, caplog):
     assert [record.message for record in caplog.records] == [
         "ct/live/reject 무시: KeyError", "ct/live/reject 무시: ValueError",
     ]
+
+
+async def test_live_reverse_speed_rejection(live_bridge):
+    app, emit, _, _ = live_bridge
+    app.driver = gateway.Peer(None)
+    app.start(app.driver, {})
+    emit("ct/live/reject", {
+        "session": app.session_id, "why": "gear", "from": "N", "to": "D", "kmh": -12.4,
+    })
+    async with asyncio.timeout(1):
+        await app.driver.pending.wait()
+    assert json.loads(app.driver.queue[0][0]) == {
+        "t": "reject", "why": "gear", "from": "N", "to": "D",
+    }

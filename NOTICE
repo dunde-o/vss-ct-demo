@@ -13,7 +13,8 @@ server/data/candump-60s.log
   Changes: server/data/candump-60s.log is an excerpt of candump.log
   (seconds 28 to 88 from the first frame). server/data/vss_dbc.json adds two
   mapping entries for the DBC gear value N (CurrentGear 0, IsParkLockEngaged
-  false). Model3CAN.dbc is unmodified.
+  false) and maps Vehicle.Speed to the signed velocity signal DI_vehicleSpeed.
+  Model3CAN.dbc is unmodified.
   See server/data/README.md.
 
 server/data/vss_dbc.json

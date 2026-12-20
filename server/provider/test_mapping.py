@@ -42,12 +42,10 @@ def values(mapper, encoded, offset=0):
 
 
 def test_speed_and_unit(dbc, definitions):
-    # 바이트 번호는 0부터 센다(03=바이트0, E9=바이트1, 56=바이트2, 48=바이트3, 22=바이트4).
-    # DI_uiSpeed는 little-endian 비트 24~32다. 바이트3의 0x48(72)에
-    # 바이트4(0x22)의 최하위 비트 0을 256의 자리로 더해 72가 된다.
+    # DI_vehicleSpeed는 비트 12~23이다. 0x56E × 0.08 - 40 = 71.2 km/h(표시 속도 72).
     # DI_uiSpeedUnits는 비트 33, 즉 바이트4의 둘째 비트 1이므로 KPH다.
     actual = values(FrameMapper(dbc, definitions, "normal"), SPEED_FRAME)
-    assert actual == {SPEED: 72.0, UNIT: "KILOMETERS_PER_HOUR"}
+    assert actual == {SPEED: 71.2, UNIT: "KILOMETERS_PER_HOUR"}
     assert type(actual[SPEED]) is float
 
 
@@ -96,10 +94,10 @@ def test_drop_boundary(dbc, definitions):
 
 def test_out_of_range_boundaries(dbc, definitions):
     mapper = FrameMapper(dbc, definitions, "out_of_range")
-    assert values(mapper, SPEED_FRAME, 29.9)[SPEED] == 72.0
+    assert values(mapper, SPEED_FRAME, 29.9)[SPEED] == 71.2
     assert values(mapper, SPEED_FRAME, 30) == {SPEED: 999.0, UNIT: "KILOMETERS_PER_HOUR"}
     assert values(mapper, SPEED_FRAME, 30.9)[SPEED] == 999.0
-    assert values(mapper, SPEED_FRAME, 31)[SPEED] == 72.0
+    assert values(mapper, SPEED_FRAME, 31)[SPEED] == 71.2
 
 
 def test_missing_gear_keeps_park_lock(dbc, definitions):
@@ -124,14 +122,23 @@ def test_noise_is_repeatable(dbc, definitions, scenario):
     assert actual != replay_samples("normal")
 
 
-def test_noise_clamps_speed_at_zero(dbc, definitions):
+def test_noise_clamps_speed_at_signed_lower_bound(dbc, definitions):
     mapper = FrameMapper(dbc, definitions, "noise")
     speeds = [
-        values(mapper, "257#03E9560022010000", index / 10)[SPEED]
+        values(mapper, "257#0309000022010000", index / 10)[SPEED]
         for index in range(20)
     ]
-    assert min(speeds) == 0.0
-    assert 0.0 < max(speeds) <= 0.5
+    assert min(speeds) == -40.0
+    assert -40.0 < max(speeds) <= -39.5
+
+
+def test_speed_sna_warns_once_and_preserves_unit(dbc, definitions, caplog):
+    mapper = FrameMapper(dbc, definitions, "normal")
+    for offset in (0, 0.1, 0.2):
+        assert values(mapper, "257#03F9FF4822010000", offset) == {UNIT: "KILOMETERS_PER_HOUR"}
+    warnings = [r for r in caplog.records if r.levelname == "WARNING" and "SNA" in r.message]
+    assert len(warnings) == 1 and SPEED in warnings[0].message
+    assert values(mapper, SPEED_FRAME, 0.3)[SPEED] == 71.2
 
 
 def test_combined_motor_drop_boundary(dbc, definitions):
@@ -140,7 +147,7 @@ def test_combined_motor_drop_boundary(dbc, definitions):
     assert POWER in values(mapper, power_frame, 39.9)
     assert values(mapper, power_frame, 40.0) == {}
     assert values(mapper, power_frame, 40.1) == {}
-    assert values(mapper, SPEED_FRAME, 40.0)[SPEED] == 72.0
+    assert values(mapper, SPEED_FRAME, 40.0)[SPEED] == 71.2
 
 
 def test_heavy_noise_injection_counts(dbc, definitions):

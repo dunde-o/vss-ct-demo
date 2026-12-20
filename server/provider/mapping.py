@@ -158,7 +158,7 @@ class FaultPlan:
         spike = path in (SPEED_PATH, POWER_PATH) and self._roll(self.faults.get("range_p", 0))
         if self.faults.get("noise", self.noise):
             if path == SPEED_PATH:
-                value = max(0.0, value + self.rng.uniform(-0.5, 0.5))
+                value = max(-40.0, min(300.0, value + self.rng.uniform(-0.5, 0.5)))
             elif path == POWER_PATH:
                 value = round(value + self.rng.uniform(-2, 2))
             ts += self.rng.uniform(0, 0.08)
@@ -233,9 +233,10 @@ class FrameMapper:
                 continue
             value = decoded[signal]
             transform = binding.get("transform")
-            if transform:
+            # 4095는 DBC가 숫자 대신 SNA로 해석한다. 변환표에 없는 기어와 같이 처리한다.
+            if transform or (signal == "DI_vehicleSpeed" and str(value) == "SNA"):
                 choice = str(value)
-                for entry in transform["mapping"]:
+                for entry in transform["mapping"] if transform else ():
                     if choice == entry["from"]:
                         value = entry["to"]
                         break

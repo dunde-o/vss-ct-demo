@@ -27,7 +27,7 @@
     {
       "name": "range",
       "verdict": "fail",
-      "reason": "Vehicle.Speed 999.0 값이 범위 0~300 밖",
+      "reason": "Vehicle.Speed 999.0 값이 범위 -40~300 밖",
       "failed_signals": [
         "Vehicle.Speed"
       ]

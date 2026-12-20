@@ -298,7 +298,7 @@ class Gateway:
             kmh = data["kmh"]
             if (data["why"] != "gear" or data["from"] not in ("P", "R", "N", "D")
                     or data["to"] not in ("P", "R", "D") or data["from"] == data["to"]
-                    or type(kmh) not in (float, int) or not math.isfinite(kmh) or kmh < 0):
+                    or type(kmh) not in (float, int) or not math.isfinite(kmh)):
                 raise ValueError
             # 차량의 실제 기어(from)와 거부된 기어(to)를 함께 보내 화면이 실제 기어로 되돌리게 한다.
             self.driver.enqueue(_dump({"t": "reject", "why": "gear", "from": data["from"], "to": data["to"]}))

@@ -426,6 +426,16 @@ def test_live_gear_rejection_per_pair(tmp_path):
     assert [event["to"] for event in session.rejections] == ["R", "P"]
 
 
+def test_live_rejection_keeps_signed_speed(tmp_path):
+    session = ShiftCapture()
+    start = dict(session="reverse", seed=1, max_s=1, missing=[], noise=False)
+    live = provider.LiveDrive(session, start, tmp_path, lambda: ())
+    live.reject_gear(50, "N", "D", -12.36)
+    assert session.rejections == [
+        {"session": "reverse", "why": "gear", "from": "N", "to": "D", "kmh": -12.4},
+    ]
+
+
 def test_scripted_gear_rejection_is_silent(dependencies, caplog):
     dbc, definitions = dependencies
     header = dict(epoch=EPOCH, seed=1)

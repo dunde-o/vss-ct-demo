@@ -29,13 +29,15 @@ class Vehicle:
         self.requested_gear = None
         if gear == self.gear:
             return
+        kmh = self.speed * 3.6
         if gear == "N":
             self.neutral_since = tick
-        elif (self.gear, gear) != ("N", "D") and self.speed * 3.6 >= 2:
+        elif ((gear == "R" and kmh >= 2) or (gear == "D" and kmh <= -2)
+              or (gear == "P" and abs(kmh) >= 2)):
             logging.warning("%s틱: %.2f km/h에서 %s → %s 전환 거부", tick,
-                            self.speed * 3.6, self.gear, gear)
+                            kmh, self.gear, gear)
             if self.on_shift_rejected is not None:
-                self.on_shift_rejected(tick, self.gear, gear, self.speed * 3.6)
+                self.on_shift_rejected(tick, self.gear, gear, kmh)
             return
         self.gear = gear
 
@@ -48,18 +50,23 @@ class Vehicle:
             self.speed = self.power = 0.0
             return
 
-        speed = self.speed
+        speed = abs(self.speed)
+        # 저속에서 반대 기어를 선택해도 먼저 멈춘 뒤 다음 틱부터 반대 방향으로 가속한다.
+        reverse = self.speed < 0 or (self.speed == 0 and self.gear == "R")
         drive_force = 0.0
         if self.gear in SPEED_LIMITS and self.throttle > 0:
             drive_force = min(7000 * self.throttle, 180000 * self.throttle / max(speed, 1))
         elif self.gear == "D" and speed * 3.6 > 5:
             drive_force = -min(1500, 60000 / speed)
         resistance = 0.4 * speed ** 2 + 200 if speed > 0 else 0.0
-        force = drive_force - resistance - 12000 * self.brake
         self.power = max(-60.0, min(180.0, drive_force * speed / 1000))
-        self.speed = max(0.0, speed + force / 1800 * 0.01)
+        if drive_force > 0 and reverse != (self.gear == "R"):
+            drive_force = -drive_force
+        force = drive_force - resistance - 12000 * self.brake
+        speed = max(0.0, speed + force / 1800 * 0.01)
         if self.gear in SPEED_LIMITS:
-            self.speed = min(self.speed, SPEED_LIMITS[self.gear])
+            speed = min(speed, SPEED_LIMITS[self.gear])
+        self.speed = -speed if reverse else speed
 
 
 def _templates(dbc, recording):
@@ -104,7 +111,11 @@ def drive_frames(dbc, controls, ticks, epoch, *, extend=None, before_tick=None,
                 "DI_brakePedalState": int(vehicle.brake > 0),
             },
             0x266: {"RearPower266": vehicle.power},
-            0x257: {"DI_uiSpeed": round(vehicle.speed * 3.6), "DI_uiSpeedUnits": 1},
+            0x257: {
+                "DI_vehicleSpeed": max(-40.0, min(285.0, vehicle.speed * 3.6)),
+                "DI_uiSpeed": round(abs(vehicle.speed) * 3.6),
+                "DI_uiSpeedUnits": 1,
+            },
         }
         for can_id in CAN_IDS if tick % 2 == 0 else CAN_IDS[:2]:
             values = templates[can_id]

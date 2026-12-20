@@ -11013,7 +11013,7 @@
         "datatype": "float",
         "dbc2vss": {
           "interval_ms": 100,
-          "signal": "DI_uiSpeed"
+          "signal": "DI_vehicleSpeed"
         },
         "description": "Vehicle speed.",
         "type": "sensor",

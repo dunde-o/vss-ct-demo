@@ -1,6 +1,7 @@
 """신호 손실, 타입 오류, 키 불일치 등을 넣어 네 판정을 검사한다."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -32,7 +33,7 @@ def messages():
 def verdicts(definitions, samples):
     checks = judge(
         samples[::-1], {"last_ts": FIRST_TS + 1}, definitions,
-        {SPEED_PATH: {"min": 0, "max": 300}},
+        {SPEED_PATH: {"min": -40, "max": 300}},
     )
     return {check["name"]: check["verdict"] for check in checks}
 
@@ -115,7 +116,7 @@ def test_malformed_messages_do_not_count_as_samples(definitions, messages):
     end = {"last_ts": FIRST_TS + 1, "published": expected_counts}
     report, signals = build_report(
         "bad_format", messages + [(key, payload) for payload in malformed], end,
-        definitions, {SPEED_PATH: {"min": 0, "max": 300}},
+        definitions, {SPEED_PATH: {"min": -40, "max": 300}},
     )
     assert {check["name"]: check["verdict"] for check in report["checks"]} == dict(
         arrival="pass", range="pass", interval="pass", format="fail"
@@ -295,3 +296,13 @@ def test_live_silence_rearms(definitions):
         raw = json.dumps(dict(path=path, value=1, ts=ts)).encode()
         events.extend(monitor.accept(path.replace(".", "/"), raw))
     assert [e["t"] for e in events if e["path"] == SPEED_PATH] == [0.31, 0.71]
+
+
+@pytest.mark.parametrize(("speed", "expected"), [
+    (-40.01, "fail"), (-40, "pass"), (-6.56, "pass"), (300, "pass"), (300.01, "fail"),
+])
+def test_signed_speed_range(definitions, messages, speed, expected):
+    ranges = json.loads(Path("expectations.json").read_text(encoding="utf-8"))["signals"]
+    messages[0][1]["value"] = speed
+    checks = judge(messages, {"last_ts": FIRST_TS + 1}, definitions, ranges)
+    assert next(c["verdict"] for c in checks if c["name"] == "range") == expected

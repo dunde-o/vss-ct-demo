@@ -60,7 +60,7 @@ server/scripts/images.sh push gateway     # 이름을 주면 그것만
 
 | DBC 신호 이름 | CAN ID | VSS 경로 | VSS datatype | VSS allowed·min·max | 프로젝트 범위(VSS에 없을 때) | DBC 단위 | VSS 단위 | interval_ms | transform |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| DI_uiSpeed | 0x257 | Vehicle.Speed | float | - | 0~300 | - | km/h | 100 | - |
+| DI_vehicleSpeed | 0x257 | Vehicle.Speed | float | - | -40~300 | kph | km/h | 100 | - |
 | RearPower266 | 0x266 | Vehicle.Powertrain.ElectricMotor.Power | int16 | - | -500~500 | kW | kW | 100 | - |
 | DI_gear | 0x118 | Vehicle.Powertrain.Transmission.CurrentGear | int8 | - | - | - | - | 100 | DI_GEAR_D→1, DI_GEAR_P→0, DI_GEAR_N→0, DI_GEAR_INVALID→0, DI_GEAR_R→-1 |
 | DI_gear | 0x118 | Vehicle.Powertrain.Transmission.IsParkLockEngaged | boolean | - | - | - | - | 100 | DI_GEAR_D→false, DI_GEAR_P→true, DI_GEAR_N→false, DI_GEAR_INVALID→false, DI_GEAR_R→false |
@@ -96,7 +96,8 @@ server/scripts/images.sh push gateway     # 이름을 주면 그것만
 
 - 10ms 틱마다 가속·브레이크·기어로 속도와 모터 출력을 계산하고, 기록과 같은 ID·주기(0x118·0x266 매 틱, 0x257 2틱마다)로 DBC 인코딩한다. 다른 신호는 기록의 첫 프레임 값을 쓰고, 체크섬은 재현하지 않는다.
 - 시각은 틱 번호로 정하므로 같은 조작 파일이면 프레임과 판정이 매번 같다.
-- 기어는 P·R·D 사이를 2 km/h 미만에서만 바꾼다. N은 언제든 들어가 0.5초 머문다. N에서는 VSS 표준대로 기어 0, 주차 잠금 false를 보내 P(기어 0, 주차 잠금 true)와 구분한다.
+- 실제 속도(`Vehicle.Speed`)는 기어와 관계없이 전진할 때 양수, 후진할 때 음수다. 계기판 표시 속도(`DI_uiSpeed`)는 속도의 크기를 반올림한 값이다.
+- 실제 속도가 2 km/h 미만이면 R, -2 km/h 초과이면 D로 전환할 수 있다. P는 -2 km/h 초과, 2 km/h 미만일 때만 허용한다. N은 언제든 선택할 수 있고 최소 0.5초간 유지한다. N에서는 VSS 표준대로 기어 0, 주차 잠금 false를 보내 P(기어 0, 주차 잠금 true)와 구분한다.
 
 조작 파일은 첫 줄 머리와 바뀌는 틱만 적는다.
 
