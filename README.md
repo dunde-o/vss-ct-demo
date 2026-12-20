@@ -8,7 +8,7 @@
 | --- | --- |
 | `server/` | 도커 쪽 전부. provider(CAN을 VSS로 바꿔 보내고 결함을 넣음), tests(검사 4종으로 판정), gateway(웹이 붙는 입구), 시나리오와 기대표, 실행 스크립트 |
 | `web/` | Next.js 운전 화면(`/`). 로그인, 실시간 주행과 관전, 결과지 |
-| `.github/workflows/ct.yml` | `server/`가 바뀐 main push에서 단위 테스트, 시나리오 10개와 게이트, 실시간 주행 스모크를 돌리고 통과하면 이미지를 올린다 |
+| `.github/workflows/ct.yml` | 서버·인프라·워크플로 변경 시 단위 테스트, 시나리오 게이트, 실시간 주행을 검사하고 배포한다 |
 
 ## 실행
 
@@ -49,12 +49,35 @@ cp web/.env.example web/.env.local    # 같은 GATEWAY_KEY와 로컬 주소를 �
 ### 이미지
 
 ```sh
-server/scripts/images.sh build            # provider, tests, gateway
-server/scripts/images.sh push gateway     # 이름을 주면 그것만
+REGISTRY=local server/scripts/images.sh build  # provider, tests, gateway
+REGISTRY="$ECR_REGISTRY" server/scripts/images.sh build gateway
+REGISTRY="$ECR_REGISTRY" server/scripts/images.sh push gateway
 ```
 
-- `REGISTRY`(기본 `ghcr.io/dunde-o`), `TAG`(기본 커밋 해시 12자리), `ALSO_LATEST=1`, `PLATFORM`으로 바꾼다.
+- `REGISTRY`는 필수다. 위의 `ECR_REGISTRY`에는 스택 출력 `EcrRegistry`를 지정하고 업로드 전에 ECR에 로그인한다. 태그는 기본 커밋 해시 12자리이며 `TAG`, `ALSO_LATEST=1`, `PLATFORM`으로 조정한다.
 - 커밋되지 않은 변경이 있으면 올리지 않는다.
+
+## 배포
+
+GitHub Actions → ECR → SSM Run Command → EC2(Caddy, gateway, provider, tests, zenohd). Caddy가 HTTPS와 WebSocket을 처리한다. 외부에는 TCP 80·443만 연다.
+
+### 처음 한 번 준비
+
+리전은 `ap-southeast-2`(시드니)로 맞춰 두었다. 새 가입 방식 계정은 연락처 국가에 따라 리전 하나에 고정되고 한국은 시드니에 배정된다. 다른 리전을 쓰려면 `infra/stack.yaml`, `.github/workflows/ct.yml`, `server/deploy/remote.sh`의 리전 값을 함께 바꾼다.
+
+1. 시드니 리전(`ap-southeast-2`) Parameter Store에 두 값을 각각 **SecureString**으로 등록한다. `/vss-ct-demo/drive-password`는 운전 비밀번호(8자 이상), `/vss-ct-demo/gateway-key`는 웹 서버와 공유할 무작위 키(32자 이상)다. 줄바꿈 없이 입력한다.
+2. 같은 리전 CloudFormation에 `infra/stack.yaml`을 업로드하고 IAM 리소스 생성을 승인한다. `AlertEmail`에 예산 알림 수신 주소를 입력하고 `GitHubRepository`가 배포할 저장소의 `소유자/저장소`와 일치하는지 확인한다. 계정에 GitHub OIDC 공급자가 이미 있으면 `CreateGitHubOidcProvider=false`로 설정한다. `InstanceType`은 기본 `t3.small`, `AmiId`는 기본 Amazon Linux 2023 x86_64를 사용한다. 월 5달러 예산은 실제 비용 80%와 100%에서 알림만 보내고 비용을 막지는 않는다(새 계정은 예측 알림을 만들 수 없을 수 있어 실제 비용만 쓴다).
+3. 스택 출력 `InstanceId`와 `EcrRegistry`를 확인한다. API 도메인의 DNS A 레코드(예: `api.example.com`)를 `ElasticIp`로 지정한다. Caddy의 인증서 발급을 위해 DNS 반영을 확인한다.
+4. 웹 서버에 `GATEWAY_URL=https://api.example.com`, `NEXT_PUBLIC_GATEWAY_WS_URL=wss://api.example.com/ws`를 설정한다. 서버 전용 `GATEWAY_KEY`는 Parameter Store의 gateway 키와 일치해야 한다.
+5. GitHub 저장소 Actions secret `AWS_ROLE_ARN`에 출력 `DeployRoleArn`을 입력한다. 저장소 변수 `WEB_ORIGIN`은 웹 주소(`https://example.com`, 마지막 슬래시 제외), `API_DOMAIN`은 API 호스트 이름(`api.example.com`)으로 설정한다. `API_DOMAIN`은 준비가 완료된 뒤 마지막으로 등록한다.
+
+`server/**`, `infra/**` 또는 `.github/workflows/ct.yml`을 변경한 main 푸시가 검사를 통과하면 커밋 해시 12자리와 `latest`로 ECR에 업로드하고 해시 태그로 배포한다. main에서 Actions를 수동 실행해도 같은 순서로 배포한다(준비를 마친 뒤 첫 배포에 쓴다). `API_DOMAIN`이 비어 있으면 검사만 수행한다. 스택 자체의 변경은 CloudFormation에서 직접 적용한다. `AmiId`가 최신 이미지 경로라 스택을 갱신할 때 새 AMI가 나와 있으면 EC2가 새로 만들어진다. 그때는 인증서와 배포 파일이 없는 새 서버이므로, 변경 세트로 교체 여부를 먼저 보고 갱신 뒤에는 Actions를 다시 실행해 배포한다.
+
+EC2의 `/opt/vss/gateway.env`에는 복호화한 값이 있다. 구성 검사는 `docker compose config --quiet`로 수행한다. 구성 내용을 보려면 `docker compose config --no-env-resolution`을 사용한다. 일반 `config` 출력에는 비밀값이 포함된다.
+
+### 정리
+
+저장소 변수 `API_DOMAIN`을 삭제해 자동 배포를 중지하고 CloudFormation 스택을 삭제한다. Parameter Store의 두 파라미터를 별도로 삭제하고 DNS A 레코드와 배포용 secret을 제거한다.
 
 ## 신호 표
 

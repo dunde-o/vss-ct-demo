@@ -1,0 +1,77 @@
+name: vss-live
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  zenohd:
+    <<: *service
+    image: eclipse/zenoh:1.10.2
+
+  provider:
+    <<: *service
+    image: ${REGISTRY}/vss-ct-provider:${TAG}
+    depends_on: [zenohd]
+    environment:
+      SOURCE: live
+      COMMIT: ${TAG}
+    volumes: [live-out:/out]
+
+  tests:
+    <<: *service
+    image: ${REGISTRY}/vss-ct-tests:${TAG}
+    depends_on: [zenohd]
+    environment:
+      MODE: live
+      COMMIT: ${TAG}
+    volumes: [live-out:/out]
+
+  gateway:
+    <<: *service
+    image: ${REGISTRY}/vss-ct-gateway:${TAG}
+    depends_on: [zenohd]
+    env_file:
+      - path: gateway.env
+        format: raw
+    environment:
+      COMMIT: ${TAG}
+      GATEWAY_SOURCE: live
+      TRUST_CADDY: "1"
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import os
+          from urllib.request import Request, urlopen
+          request = Request("http://127.0.0.1:8080/healthz", headers={"X-Gateway-Key": os.environ["GATEWAY_KEY"]})
+          with urlopen(request, timeout=2) as response:
+              assert response.status == 200
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  caddy:
+    <<: *service
+    image: caddy:2.10.2-alpine
+    depends_on: [gateway]
+    environment:
+      COMMIT: ${TAG}
+      API_DOMAIN: ${API_DOMAIN}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  live-out:
+  caddy-data:
+  caddy-config:

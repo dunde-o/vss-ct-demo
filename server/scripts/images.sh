@@ -24,7 +24,7 @@ if [[ "$action" == push ]]; then
     fi
 fi
 
-registry=${REGISTRY:-ghcr.io/dunde-o}
+registry=${REGISTRY:?REGISTRY에 이미지 저장소 주소를 지정하세요.}
 tag=${TAG:-$(git log -1 --format=%h --abbrev=12 HEAD)}
 
 build_image() {
