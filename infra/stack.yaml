@@ -4,8 +4,10 @@ Description: VSS CT demo (ap-southeast-2)
 Parameters:
   GitHubRepository:
     Type: String
-    Default: dunde-o/vss-ct-demo
-    AllowedPattern: '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+'
+    Description: GitHub OIDC sub claim repository part. Repositories created after 2026-07-15 use OWNER@OWNER-ID/REPO@REPO-ID; older ones use OWNER/REPO.
+    Default: dunde-o@75592009/vss-ct-demo@1500522075
+    AllowedPattern: '[A-Za-z0-9_.-]+(@[0-9]+)?/[A-Za-z0-9_.-]+(@[0-9]+)?'
+    ConstraintDescription: OWNER/REPO or OWNER@OWNER-ID/REPO@REPO-ID
   AlertEmail:
     Type: String
     NoEcho: true
