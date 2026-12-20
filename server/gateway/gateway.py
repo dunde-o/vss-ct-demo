@@ -1,4 +1,4 @@
-"""헤더 인증과 녹화 재생을 제공하는 게이트웨이."""
+"""헤더 인증과 실시간 주행·녹화 재생을 제공하는 게이트웨이."""
 
 import asyncio
 from collections import deque
@@ -6,12 +6,15 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hmac
 import json
+import logging
 import math
 import os
 from pathlib import Path
+import queue
 import secrets
 import time
 
+import zenoh
 from aiohttp import WSCloseCode, WSMsgType, web
 
 PROTOCOL = "vss-ct.v1"
@@ -19,11 +22,18 @@ MAX_CLIENTS = 5
 MAX_MESSAGE = 2048
 QUEUE_BYTES = 256 * 1024
 SEND_TIMEOUT = 5
-MAX_RUN = 90
+MAX_RUN = 300
 COOLDOWN = 5
 DRIVER_HOLD = 10
 LOCK_TIME = 600
 LOGIN_DELAY = 1
+PATH_NAMES = (
+    "Vehicle.Speed",
+    "Vehicle.Cabin.Infotainment.HMI.SpeedUnit",
+    "Vehicle.Powertrain.ElectricMotor.Power",
+    "Vehicle.Powertrain.Transmission.CurrentGear",
+    "Vehicle.Powertrain.Transmission.IsParkLockEngaged",
+)
 
 
 @dataclass(frozen=True)
@@ -36,6 +46,7 @@ class Settings:
     recording: str = "combined"
     speed: float = 1
     commit: str = "dev"
+    source: str = "recording"
 
     @classmethod
     def from_env(cls):
@@ -43,8 +54,8 @@ class Settings:
         password = os.environ.get("DRIVE_PASSWORD", "")
         if len(key) < 32:
             raise ValueError("GATEWAY_KEY는 32자 이상이어야 합니다.")
-        if len(password) < 12:
-            raise ValueError("DRIVE_PASSWORD는 12자 이상이어야 합니다.")
+        if len(password) < 8:
+            raise ValueError("DRIVE_PASSWORD는 8자 이상이어야 합니다.")
         origins = os.environ.get("ALLOWED_ORIGINS", "").split(",")
         try:
             ttl = int(os.environ.get("TOKEN_TTL_S") or 7200)
@@ -57,7 +68,7 @@ class Settings:
         return cls(
             key, password, frozenset(origin.strip() for origin in origins if origin.strip()),
             ttl, port, os.environ.get("RECORDING", "combined"), speed,
-            os.environ.get("COMMIT", "dev"),
+            os.environ.get("COMMIT", "dev"), os.environ.get("GATEWAY_SOURCE", "recording"),
         )
 
 
@@ -152,6 +163,11 @@ class Peer:
         self.queued_bytes += len(payload)
         self.pending.set()
 
+    def finish(self):
+        # leave 직전까지 쌓인 메시지를 보낸 뒤 전송 루프를 끝냅니다.
+        self.queue.append((None, False))
+        self.pending.set()
+
     async def send(self, transport):
         try:
             while not self.ws.closed:
@@ -160,6 +176,8 @@ class Peer:
                     await self.ws.close(code=WSCloseCode.TRY_AGAIN_LATER, drain=False)
                     return
                 payload, tick = self.queue.popleft()
+                if payload is None:
+                    return
                 self.queued_bytes -= len(payload)
                 if not self.queue:
                     self.pending.clear()
@@ -193,12 +211,7 @@ def _valid_command(kind, message):
     if kind == "end":
         return True
     if kind == "start":
-        duration = message.get("max_s", MAX_RUN)
-        return (
-            type(message.get("seed", 0)) is int
-            and type(duration) is int
-            and 10 <= duration <= MAX_RUN
-        )
+        return type(message.get("seed", 0)) is int
     if kind == "ctl":
         return (
             fraction("throttle", 1) and fraction("brake", 1)
@@ -218,21 +231,191 @@ def _valid_command(kind, message):
 class Gateway:
     def __init__(self, settings):
         self.settings = settings
-        self.recording = Recording(settings.recording)
+        if settings.source not in ("recording", "live"):
+            raise ValueError("GATEWAY_SOURCE는 recording 또는 live여야 합니다.")
+        self.live = settings.source == "live"
+        self.recording = None if self.live else Recording(settings.recording)
+        self.alive = {}
+        self.previous_id = None
+        self.events = deque(maxlen=1024)
+        self.reset_controls()
         self.tokens = {}
         self.limits = LoginLimits()
         self.peers = set()
         self.driver = None
-        self.hold_until = 0
+        self.held_token = None
+        self.hold_timer = None
         self.cooldown_until = 0
         self.session_id = None
         self.playback = None
 
-    def busy(self):
-        return self.driver is not None or time.monotonic() < self.hold_until
+    def reset_controls(self):
+        self.seq = 0
+        self.controls = dict(
+            throttle=0, brake=0, gear="P",
+            faults=dict(drop=[], drop_p=0, range_p=0, format_p=0, noise=False),
+            shots=dict(range=0, format=0),
+        )
+
+    def ready(self):
+        if not self.live:
+            return True
+        now = time.monotonic()
+        return all(name in self.alive and now - self.alive[name] < 5 for name in ("provider", "tests"))
+
+    def publish(self, kind, **payload):
+        self.zenoh.put(
+            f"ct/drive/{kind}", _dump(dict(session=self.session_id, **payload)),
+            encoding=zenoh.Encoding.APPLICATION_JSON, congestion_control=zenoh.CongestionControl.BLOCK,
+        )
+
+    def command(self, kind, message):
+        if kind == "ctl":
+            self.controls.update({key: message[key] for key in ("throttle", "brake", "gear")})
+        elif kind == "fault":
+            self.controls["faults"] = {key: message[key] for key in self.controls["faults"]}
+        elif kind == "shot":
+            self.controls["shots"][message["kind"]] += 1
+        if self.session_id:
+            self.send_controls()
+
+    def send_controls(self):
+        self.seq += 1
+        self.publish("cmd", seq=self.seq, **self.controls)
+
+    def on_sample(self, key, data, received):
+        if key.startswith("ct/alive/"):
+            if not isinstance(data["commit"], str):
+                raise TypeError
+            self.alive[key.split("/")[-1]] = received
+            return
+        sid = data["session"]
+        if key == "ct/report":
+            if sid == (self.session_id or self.previous_id):
+                self.broadcast(dict(t="report", id=sid, **{
+                    name: data[name] for name in ("checks", "expected", "gate", "injected")
+                }))
+            return
+        if sid != self.session_id:
+            return
+        if key == "ct/live/event" and data["path"] in PATH_NAMES:
+            self.events.append([
+                data["t"], data["check"], PATH_NAMES.index(data["path"]), data["detail"],
+            ])
+        elif key == "ct/view/tick":
+            self.broadcast(dict(t="tick", sim=data["sim"], can=data["can"], vss=data["vss"],
+                                bad=data["bad"], ev=list(self.events)))
+            self.events.clear()
+        elif key == "ct/control/end":
+            reason = data["reason"]
+            if reason not in ("user", "limit", "idle"):
+                raise ValueError
+            self.end(reason, notify=False)
+
+    async def bridge(self, app):
+        config = zenoh.Config.from_json5(json.dumps({
+            "mode": "client",
+            "connect": {"endpoints": [os.getenv("ZENOH_CONNECT", "tcp/zenohd:7447")]},
+        }))
+        inbox = queue.Queue(maxsize=1024)
+        reports = queue.Queue(maxsize=16)
+
+        def enqueue(target):
+            def callback(sample):
+                try:
+                    target.put_nowait((sample, time.monotonic()))
+                except queue.Full:
+                    pass
+            return callback
+
+        async def consume():
+            while True:
+                for target in (reports, inbox):
+                    for _ in range(128):
+                        try:
+                            sample, stamp = target.get_nowait()
+                        except queue.Empty:
+                            break
+                        key = str(sample.key_expr)
+                        try:
+                            self.on_sample(key, json.loads(sample.payload.to_bytes()), stamp)
+                        except (KeyError, TypeError, ValueError, RecursionError, OverflowError) as error:
+                            logging.warning("%s 무시: %s", key, type(error).__name__)
+                if self.session_id is not None and not self.ready():
+                    self.end("server")
+                await asyncio.sleep(0.005)
+
+        with zenoh.open(config) as self.zenoh:
+            subscriptions = [
+                self.zenoh.declare_subscriber(key, enqueue(inbox))
+                for key in ("ct/alive/*", "ct/control/*", "ct/view/tick", "ct/live/event")
+            ]
+            subscriptions.append(self.zenoh.declare_subscriber("ct/report", enqueue(reports)))
+            task = asyncio.create_task(consume())
+            try:
+                yield
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def limit(self):
+        await asyncio.sleep(MAX_RUN)
+        self.end("limit")
+
+    def seat(self):
+        if self.driver is not None:
+            return "taken"
+        return "held" if self.hold_timer is not None else "free"
+
+    def hold_fields(self):
+        if self.hold_timer is None:
+            return {}
+        remaining = self.hold_timer.when() - asyncio.get_running_loop().time()
+        return {"hold_s": round(max(0, remaining), 1)}
+
+    def broadcast_seat(self):
+        self.broadcast(dict(t="seat", state=self.seat(), **self.hold_fields()))
+
+    def cancel_hold(self):
+        if self.hold_timer is not None:
+            self.hold_timer.cancel()
+            self.hold_timer = None
+            self.held_token = None
+
+    def expire_hold(self):
+        self.cancel_hold()
+        self.broadcast_seat()
+
+    def join(self, peer, token):
+        if self.driver is None and (self.held_token is None or _equal(token, self.held_token)):
+            self.cancel_hold()
+            if self.live:
+                self.reset_controls()
+            self.driver = peer
+        self.peers.add(peer)
+        role = "driver" if self.driver is peer else "viewer"
+        seat = self.seat()
+        peer.enqueue(_dump(dict(
+            t="welcome", role=role, seat=seat, busy=seat != "free", ready=self.ready(),
+            limits=dict(max_s=MAX_RUN, cooldown_s=COOLDOWN), **self.hold_fields(),
+        )))
+        if role == "driver":
+            self.broadcast_seat()
+
+    def depart(self, peer, token, left):
+        if self.driver is peer:
+            self.end("user" if left else "disconnect")
+            self.driver = None
+            if not left:
+                self.held_token = token
+                self.hold_timer = asyncio.get_running_loop().call_later(DRIVER_HOLD, self.expire_hold)
+            self.broadcast_seat()
+        self.peers.remove(peer)
 
     async def health(self, request):
-        return web.json_response(dict(ok=True, commit=self.settings.commit, ready=True, busy=self.busy()))
+        return web.json_response(dict(
+            ok=True, commit=self.settings.commit, ready=self.ready(), busy=self.seat() != "free",
+        ))
 
     async def login(self, request):
         ip = request.headers.get("X-Client-IP") or request.remote
@@ -270,9 +453,15 @@ class Gateway:
         for peer in self.peers:
             peer.enqueue(payload, tick=message["t"] == "tick")
 
-    def end(self, reason):
+    def end(self, reason, *, notify=True):
         if self.session_id is None:
             return
+        if self.live:
+            if notify:
+                self.publish("end", reason=reason)
+            self.previous_id = self.session_id
+            self.reset_controls()
+            self.events.clear()
         session_id, self.session_id = self.session_id, None
         task, self.playback = self.playback, None
         if task is not asyncio.current_task():
@@ -280,12 +469,17 @@ class Gateway:
         self.cooldown_until = time.monotonic() + COOLDOWN
         self.broadcast(dict(t="session", state="ended", id=session_id, reason=reason))
 
-    async def play(self, session_id, max_s):
+    async def play(self, session_id):
         origin = time.monotonic()
         clock = self.settings.speed
-        for tick in self.recording.ticks[:max_s * 10]:
-            await asyncio.sleep(max(0, origin + tick["sim"] / clock - time.monotonic()))
-            self.broadcast(tick)
+        try:
+            async with asyncio.timeout(MAX_RUN):
+                for tick in self.recording.ticks:
+                    await asyncio.sleep(max(0, origin + tick["sim"] / clock - time.monotonic()))
+                    self.broadcast(tick)
+        except TimeoutError:
+            self.end("limit")
+            return
         self.broadcast(dict(
             t="report", id=session_id, checks=self.recording.checks,
             expected=self.recording.expected, gate=self.recording.gate,
@@ -295,14 +489,21 @@ class Gateway:
     def start(self, peer, message):
         if self.session_id is not None:
             peer.enqueue(_dump(dict(t="reject", why="busy")))
+        elif not self.ready():
+            peer.enqueue(_dump(dict(t="reject", why="not_ready")))
         elif time.monotonic() < self.cooldown_until:
             peer.enqueue(_dump(dict(t="reject", why="cooldown")))
         else:
             stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
             self.session_id = f"{stamp}-{secrets.token_hex(2)}"
             seed = message.get("seed", secrets.randbits(32))
+            if self.live:
+                self.controls["shots"] = dict(range=0, format=0)
+                self.publish("start", seed=seed, max_s=MAX_RUN, missing=message.get("missing", []),
+                             noise=False)
+                self.send_controls()
             self.broadcast(dict(t="session", state="started", id=self.session_id, seed=seed, first_ts=0))
-            self.playback = asyncio.create_task(self.play(self.session_id, message.get("max_s", MAX_RUN)))
+            self.playback = asyncio.create_task(self.limit() if self.live else self.play(self.session_id))
 
     async def receive(self, peer):
         recent = deque()
@@ -320,6 +521,8 @@ class Gateway:
             except (ValueError, RecursionError):
                 break
             kind = message.get("t") if isinstance(message, dict) else None
+            if kind == "leave":
+                return True
             if kind not in ("start", "ctl", "fault", "shot", "end"):
                 break
             if peer is not self.driver:
@@ -328,11 +531,33 @@ class Gateway:
             if not _valid_command(kind, message):
                 break
             if kind == "start":
+                missing = message.get("missing", [])
+                if self.live and (not isinstance(missing, list) or any(p not in PATH_NAMES for p in missing)):
+                    break
                 self.start(peer, message)
             elif kind == "end":
                 self.end("user")
+            elif self.live:
+                self.command(kind, message)
         if not peer.ws.closed:
             await peer.ws.close(code=WSCloseCode.POLICY_VIOLATION, drain=False)
+        return False
+
+    async def serve_peer(self, peer, token, transport):
+        self.join(peer, token)
+        sender = asyncio.create_task(peer.send(transport))
+        left = False
+        try:
+            left = await self.receive(peer)
+        finally:
+            self.depart(peer, token, left)
+            if left:
+                peer.finish()
+                await sender
+                await peer.ws.close(code=WSCloseCode.OK)
+            else:
+                sender.cancel()
+                await asyncio.gather(sender, return_exceptions=True)
 
     async def websocket(self, request):
         protocols = request.headers.getall("Sec-WebSocket-Protocol", [])
@@ -354,29 +579,13 @@ class Gateway:
         if len(self.peers) >= MAX_CLIENTS:
             await ws.close(code=WSCloseCode.TRY_AGAIN_LATER)
             return ws
-        peer = Peer(ws)
-        role = "viewer" if self.busy() else "driver"
-        if role == "driver":
-            self.driver = peer
-        self.peers.add(peer)
-        peer.enqueue(_dump(dict(
-            t="welcome", role=role, busy=self.busy(), ready=True,
-            limits=dict(max_s=MAX_RUN, cooldown_s=COOLDOWN),
-        )))
-        sender = asyncio.create_task(peer.send(request.transport))
-        try:
-            await self.receive(peer)
-        finally:
-            self.peers.remove(peer)
-            if self.driver is peer:
-                self.driver = None
-                self.hold_until = time.monotonic() + DRIVER_HOLD
-                self.end("disconnect")
-            sender.cancel()
-            await asyncio.gather(sender, return_exceptions=True)
+        await self.serve_peer(Peer(ws), offered[1], request.transport)
         return ws
 
     async def shutdown(self, app):
+        self.cancel_hold()
+        self.end("disconnect")
+        self.driver = None
         await asyncio.gather(*(peer.ws.close(code=WSCloseCode.GOING_AWAY) for peer in tuple(self.peers)))
 
 
@@ -399,7 +608,10 @@ def create_app(settings):
         response.headers.pop("Server", None)
 
     app = web.Application(middlewares=[require_key], client_max_size=1025)
+    if gateway.live:
+        app.cleanup_ctx.append(gateway.bridge)
     app.router.add_get("/healthz", gateway.health)
+    app.router.add_get("/api/health", gateway.health)
     app.router.add_post("/api/login", gateway.login)
     app.on_response_prepare.append(hide_server)
     app.on_shutdown.append(gateway.shutdown)

@@ -251,3 +251,47 @@ def test_received_trace_preserves_order_and_judge_reasons(definitions, tmp_path,
     report, _ = build_report("bad_format", ((key, payload) for key, payload, _ in messages), marker, definitions, {})
     assert report["malformed"] == 5
     assert report["checks"][-1]["reason"] == "깨진 메시지 5개 (" + ", ".join(f"{reason} 1개" for reason in reasons) + ")"
+
+
+def test_live_monitor_and_gate(definitions, messages):
+    start = dict(session="demo", first_ts=FIRST_TS)
+    monitor = runner.Monitor(start, definitions, {SPEED_PATH: {"max": 300}})
+    key = SPEED_PATH.replace(".", "/")
+    stale = dict(path=SPEED_PATH, value=999, ts=FIRST_TS - 1)
+    assert monitor.accept(key, json.dumps(stale).encode()) == []
+    assert not monitor.messages
+    events = monitor.accept(key, b"{")
+    counts = dict.fromkeys(definitions, 0)
+    for key, sample in sorted(messages, key=lambda row: row[1]["ts"]):
+        path = sample["path"]
+        if path == GEAR_PATH or (path == SPEED_PATH and sample["ts"] > FIRST_TS + 0.5):
+            continue
+        if path == SPEED_PATH and sample["ts"] == FIRST_TS:
+            sample["value"] = 999.0
+        events.extend(monitor.accept(key, json.dumps(sample).encode()))
+        counts[path] += 1
+    assert [(e["check"], e["path"]) for e in events] == [
+        ("format", SPEED_PATH), ("range", SPEED_PATH), ("silent", GEAR_PATH), ("silent", SPEED_PATH),
+    ]
+    assert all(check["verdict"] == "na" for check in monitor.report()[0]["checks"])
+    monitor.end = dict(first_ts=FIRST_TS, last_ts=FIRST_TS + 1, published=counts,
+                       injected=dict(range=1, format=1, drop=[dict(paths=[SPEED_PATH])]))
+    report, _ = monitor.report()
+    assert report["gate"] == "pass"
+    for event in events:
+        name = event["check"]
+        if name == "silent":
+            name = "interval" if counts[event["path"]] else "arrival"
+        check = next(c for c in report["checks"] if c["name"] == name)
+        assert check["verdict"] == "fail" and event["path"] in check["failed_signals"]
+    monitor.end["injected"]["format"] = 0
+    assert monitor.report()[0]["gate"] == "fail"
+
+
+def test_live_silence_rearms(definitions):
+    monitor = runner.Monitor(dict(session="demo", first_ts=0), definitions, {})
+    events = []
+    for ts, path in [(0.3, GEAR_PATH), (0.31, GEAR_PATH), (0.4, SPEED_PATH), (0.71, GEAR_PATH)]:
+        raw = json.dumps(dict(path=path, value=1, ts=ts)).encode()
+        events.extend(monitor.accept(path.replace(".", "/"), raw))
+    assert [e["t"] for e in events if e["path"] == SPEED_PATH] == [0.31, 0.71]

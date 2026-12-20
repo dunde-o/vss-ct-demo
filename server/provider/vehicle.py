@@ -75,7 +75,8 @@ def _templates(dbc, recording):
     raise ValueError("기록에서 가상 차량에 필요한 CAN 프레임을 찾지 못했습니다.")
 
 
-def drive_frames(dbc, controls, ticks, epoch, *, extend=None, recording=DATA_DIR / "candump-60s.log"):
+def drive_frames(dbc, controls, ticks, epoch, *, extend=None, before_tick=None,
+                 recording=DATA_DIR / "candump-60s.log"):
     """틱 번호, CAN 프레임, 적용된 기어를 발행 순서대로 돌려준다."""
     vehicle = Vehicle()
     templates = _templates(dbc, recording)
@@ -84,11 +85,14 @@ def drive_frames(dbc, controls, ticks, epoch, *, extend=None, recording=DATA_DIR
         for can_id, values in templates.items()
     }
     tick = 0
-    while (
-        tick < ticks
-        or (vehicle.gear == "N" and tick - vehicle.neutral_since < MIN_TICKS)
-        or (extend is not None and extend(tick))
-    ):
+    while True:
+        if tick < ticks and before_tick is not None and not before_tick(tick):
+            ticks = tick
+        if tick >= ticks and not (
+            (vehicle.gear == "N" and tick - vehicle.neutral_since < MIN_TICKS)
+            or (extend is not None and extend(tick))
+        ):
+            break
         vehicle.step(tick, controls.get(tick, {}))
         changes = {
             0x118: {

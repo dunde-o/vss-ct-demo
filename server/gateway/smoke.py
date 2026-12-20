@@ -29,13 +29,15 @@ async def smoke():
             welcome = await ws.receive_json(timeout=3)
             if welcome.get("role") != "driver":
                 raise SystemExit("스모크 테스트에 빈 운전자 자리가 필요합니다.")
-            await ws.send_json({"t": "start", "max_s": 10})
+            assert welcome["seat"] == "taken" and welcome["limits"]["max_s"] == 300
+            assert await ws.receive_json(timeout=3) == {"t": "seat", "state": "taken"}
+            await ws.send_json({"t": "start"})
             started = await ws.receive_json(timeout=3)
             assert started["state"] == "started"
             loop = asyncio.get_running_loop()
             start = loop.time()
             ticks = 0
-            async with asyncio.timeout(30):
+            async with asyncio.timeout(welcome["limits"]["max_s"] + 5):
                 while True:
                     message = await ws.receive_json()
                     if message["t"] == "tick" and loop.time() - start <= 6:
@@ -45,6 +47,9 @@ async def smoke():
                         assert ticks >= 50, ticks
                         ended = await ws.receive_json()
                         assert ended["t"] == "session" and ended["reason"] == "limit"
+                        await ws.send_json({"t": "leave"})
+                        assert await ws.receive_json() == {"t": "seat", "state": "free"}
+                        assert (await ws.receive()).data == 1000
                         print(f"로그인·WS·start 성공, 첫 6초 tick {ticks}개, report={message['gate']}, ended=limit")
                         return
 

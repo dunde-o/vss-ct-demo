@@ -35,6 +35,18 @@ async def connect(client, token=None, origin=ORIGIN):
     return await client.ws_connect("/ws", protocols=(gateway.PROTOCOL, token), origin=origin)
 
 
+async def driver_welcome(ws):
+    welcome = await ws.receive_json(timeout=1)
+    assert welcome["role"] == "driver" and welcome["seat"] == "taken"
+    assert await ws.receive_json(timeout=1) == dict(t="seat", state="taken")
+    return welcome
+
+
+async def assert_closed(ws):
+    close = await ws.receive(timeout=1)
+    assert close.type is WSMsgType.CLOSE and close.data == 1000
+
+
 async def test_no_key_hides_routes(client):
     for route in ("/healthz", "/api/login", "/missing", "/ws"):
         response = await client.get(route)
@@ -111,22 +123,110 @@ async def test_ws_origin_not_allowed(client):
 async def test_ws_welcome_roles(client):
     async with await connect(client) as driver, await connect(client) as viewer:
         assert driver.protocol == viewer.protocol == gateway.PROTOCOL
-        assert await driver.receive_json(timeout=1) == dict(
-            t="welcome", role="driver", ready=True, busy=True, limits=dict(max_s=90, cooldown_s=5)
+        assert await driver_welcome(driver) == dict(
+            t="welcome", role="driver", seat="taken", ready=True, busy=True,
+            limits=dict(max_s=300, cooldown_s=5),
         )
         assert (await viewer.receive_json(timeout=1))["role"] == "viewer"
         await viewer.send_json({"t": "start"})
         assert await viewer.receive_json(timeout=1) == dict(t="reject", why="not_driver")
 
 
+async def test_same_token_reclaims_held_seat(client, monkeypatch):
+    monkeypatch.setattr(gateway, "DRIVER_HOLD", 0.2)
+    token = (await (await login(client)).json())["token"]
+    async with await connect(client, token) as driver, await connect(client, token) as viewer:
+        await driver_welcome(driver)
+        assert (await viewer.receive_json(timeout=1))["role"] == "viewer"
+        await driver.close()
+        held = await viewer.receive_json(timeout=1)
+        assert held["t"] == "seat" and held["state"] == "held" and 0 <= held["hold_s"] <= 0.2
+        async with await connect(client, token) as returning:
+            await driver_welcome(returning)
+            assert await viewer.receive_json(timeout=1) == dict(t="seat", state="taken")
+            await asyncio.sleep(0.25)
+            await viewer.send_json(dict(t="start"))
+            assert await viewer.receive_json(timeout=1) == dict(t="reject", why="not_driver")
+
+
+async def test_other_token_cannot_reclaim_held_seat(client):
+    assert gateway.DRIVER_HOLD == 10
+    async with await connect(client) as driver:
+        await driver_welcome(driver)
+    async with await connect(client) as other:
+        welcome = await other.receive_json(timeout=1)
+        assert welcome["role"] == "viewer" and welcome["seat"] == "held"
+        assert 0 < welcome["hold_s"] <= 10
+        assert (await (await client.get("/healthz", headers=KEY)).json())["busy"]
+
+
+async def test_hold_expires_without_request(client, monkeypatch):
+    monkeypatch.setattr(gateway, "DRIVER_HOLD", 0.1)
+    async with await connect(client) as driver, await connect(client) as viewer:
+        await driver_welcome(driver)
+        await viewer.receive_json(timeout=1)
+        await driver.close()
+        held = await viewer.receive_json(timeout=1)
+        assert held["t"] == "seat" and held["state"] == "held" and 0 <= held["hold_s"] <= 0.1
+        assert await viewer.receive_json(timeout=1) == dict(t="seat", state="free")
+        assert not (await (await client.get("/healthz", headers=KEY)).json())["busy"]
+        async with await connect(client) as other:
+            await driver_welcome(other)
+            assert await viewer.receive_json(timeout=1) == dict(t="seat", state="taken")
+
+
+async def test_driver_leave_ends_run_and_frees_seat(aiohttp_client):
+    client = await aiohttp_client(gateway.create_app(replace(SETTINGS, speed=0.01)))
+    async with await connect(client) as driver, await connect(client) as viewer:
+        await driver_welcome(driver)
+        await viewer.receive_json(timeout=1)
+        await driver.send_json(dict(t="start", max_s="ignored"))
+        started = await driver.receive_json(timeout=1)
+        assert started["state"] == "started"
+        assert await viewer.receive_json(timeout=1) == started
+        await driver.send_json(dict(t="leave"))
+        for ws in (driver, viewer):
+            assert await ws.receive_json(timeout=1) == dict(
+                t="session", state="ended", id=started["id"], reason="user",
+            )
+            assert await ws.receive_json(timeout=1) == dict(t="seat", state="free")
+        await assert_closed(driver)
+        async with await connect(client) as other:
+            await driver_welcome(other)
+            await other.send_json(dict(t="start"))
+            assert await other.receive_json(timeout=1) == dict(t="reject", why="cooldown")
+
+
+async def test_viewer_leave_keeps_driver(client):
+    async with await connect(client) as driver, await connect(client) as viewer:
+        await driver_welcome(driver)
+        assert (await viewer.receive_json(timeout=1))["role"] == "viewer"
+        await viewer.send_json(dict(t="leave"))
+        await assert_closed(viewer)
+        await driver.send_json(dict(t="start"))
+        assert (await driver.receive_json(timeout=1))["state"] == "started"
+
+
+async def test_run_limit_before_recording_end(aiohttp_client, monkeypatch):
+    monkeypatch.setattr(gateway, "MAX_RUN", 0.05)
+    client = await aiohttp_client(gateway.create_app(replace(SETTINGS, speed=0.01)))
+    async with await connect(client) as ws:
+        await driver_welcome(ws)
+        await ws.send_json(dict(t="start"))
+        started = await ws.receive_json(timeout=1)
+        assert await ws.receive_json(timeout=1) == dict(
+            t="session", state="ended", id=started["id"], reason="limit",
+        )
+
+
 async def test_recording_ticks_then_report(client):
     async with await connect(client) as ws:
-        await ws.receive_json(timeout=1)
+        await driver_welcome(ws)
         await ws.send_json({"t": "start", "seed": 19, "max_s": 10})
         start = await ws.receive_json(timeout=1)
         assert start["state"] == "started" and start["seed"] == 19 and start["first_ts"] == 0
         assert re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{4}", start["id"])
-        for i in range(100):
+        for i in range(600):
             tick = await ws.receive_json(timeout=1)
             assert set(tick) == {"t", "sim", "can", "vss", "bad", "ev"}
             assert tick["t"] == "tick" and type(tick["sim"]) is float
@@ -147,11 +247,13 @@ async def test_recording_ticks_then_report(client):
         assert await ws.receive_json(timeout=1) == dict(
             t="session", state="ended", id=start["id"], reason="limit"
         )
+        await ws.send_json(dict(t="start"))
+        assert await ws.receive_json(timeout=1) == dict(t="reject", why="cooldown")
 
 
 async def test_ctl_out_of_range(client):
     async with await connect(client) as ws:
-        await ws.receive_json(timeout=1)
+        await driver_welcome(ws)
         await ws.send_json(dict(t="ctl", throttle=2, brake=0, gear="D"))
         close = await ws.receive(timeout=1)
         assert close.type is WSMsgType.CLOSE and close.data == 1008
@@ -159,7 +261,7 @@ async def test_ctl_out_of_range(client):
 
 async def test_overlong_ws_message(client):
     async with await connect(client) as ws:
-        await ws.receive_json(timeout=1)
+        await driver_welcome(ws)
         await ws.send_str(json.dumps(dict(t="end", extra="x" * 3000)))
         close = await ws.receive(timeout=1)
         assert close.type is WSMsgType.CLOSE and close.data == 1008
@@ -223,7 +325,7 @@ async def test_max_five_connections(client):
 
 async def test_message_rate_limit(client):
     async with await connect(client) as ws:
-        await ws.receive_json(timeout=1)
+        await driver_welcome(ws)
         for _ in range(31):
             await ws.send_json(dict(t="ctl", throttle=0, brake=0, gear="P"))
         close = await ws.receive(timeout=1)
@@ -233,7 +335,7 @@ async def test_message_rate_limit(client):
 async def test_busy_cooldown_and_disconnect(aiohttp_client):
     client = await aiohttp_client(gateway.create_app(replace(SETTINGS, speed=0.01)))
     async with await connect(client) as driver, await connect(client) as viewer:
-        await driver.receive_json(timeout=1)
+        await driver_welcome(driver)
         await viewer.receive_json(timeout=1)
         await driver.send_json(dict(t="start"))
         assert (await driver.receive_json(timeout=1))["state"] == "started"
@@ -252,7 +354,7 @@ async def test_busy_cooldown_and_disconnect(aiohttp_client):
 async def test_disconnect_ends_session_for_viewer(aiohttp_client):
     client = await aiohttp_client(gateway.create_app(replace(SETTINGS, speed=0.01)))
     async with await connect(client) as driver, await connect(client) as viewer:
-        await driver.receive_json(timeout=1)
+        await driver_welcome(driver)
         await viewer.receive_json(timeout=1)
         await driver.send_json(dict(t="start"))
         assert (await viewer.receive_json(timeout=1))["state"] == "started"
@@ -320,7 +422,7 @@ async def test_driver_send_timeout_ends_session_and_releases_peer(aiohttp_client
     monkeypatch.setattr(gateway.GatewaySocket, "send_str", block_driver_ticks)
     client = await aiohttp_client(gateway.create_app(replace(SETTINGS, speed=1)))
     async with await connect(client) as driver, await connect(client) as viewer:
-        await driver.receive_json(timeout=1)
+        await driver_welcome(driver)
         await viewer.receive_json(timeout=1)
         await driver.send_json(dict(t="start"))
         started = await viewer.receive_json(timeout=1)
@@ -339,3 +441,164 @@ async def test_driver_send_timeout_ends_session_and_releases_peer(aiohttp_client
         ):
             for ws in (second, third, fourth, fifth):
                 assert (await ws.receive_json(timeout=1))["role"] == "viewer"
+
+
+async def test_live_bridge(aiohttp_client, monkeypatch):
+    sent = []
+    callbacks = {}
+
+    class Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def declare_subscriber(self, key, callback):
+            callbacks[key] = callback
+
+        def put(self, key, raw, **options):
+            assert options["congestion_control"] == gateway.zenoh.CongestionControl.BLOCK
+            sent.append((key, json.loads(raw)))
+
+    def emit(pattern, data, key=None):
+        from types import SimpleNamespace
+
+        callbacks[pattern](SimpleNamespace(
+            key_expr=key or pattern, payload=SimpleNamespace(to_bytes=lambda: json.dumps(data).encode()),
+        ))
+
+    monkeypatch.setattr(gateway.zenoh, "open", lambda config: Session())
+    client = await aiohttp_client(gateway.create_app(replace(SETTINGS, source="live")))
+    async with await connect(client) as ws:
+        assert not (await driver_welcome(ws))["ready"]
+        await ws.send_json(dict(t="start"))
+        assert await ws.receive_json(timeout=1) == dict(t="reject", why="not_ready")
+        for name in ("provider", "tests"):
+            emit("ct/alive/*", dict(commit="test"), f"ct/alive/{name}")
+        await asyncio.sleep(0.03)
+        assert (await (await client.get("/api/health", headers=KEY)).json())["ready"]
+        await ws.send_json(dict(t="ctl", gear="D", throttle=0.6, brake=0))
+        await ws.send_json(dict(t="start", missing=[gateway.PATH_NAMES[3]]))
+        sid = (await ws.receive_json(timeout=1))["id"]
+        assert sent[0][0] == "ct/drive/start" and sent[1][1]["gear"] == "D"
+        await ws.send_json(dict(t="ctl", gear="D", throttle=1, brake=0))
+        faults = dict(drop=[599], drop_p=0, range_p=0, format_p=0, noise=False)
+        await ws.send_json(dict(t="fault", **faults))
+        for kind in ("range", "range", "format"):
+            await ws.send_json(dict(t="shot", kind=kind))
+        emit("ct/live/event", dict(session=sid, t=0.1, check="range", path="Vehicle.Speed", detail=""))
+        for session in ("old", sid):
+            emit("ct/view/tick", dict(session=session, sim=0.2, can=[], vss=[], bad=[]))
+        assert (await ws.receive_json(timeout=1))["ev"] == [[0.1, "range", 0, ""]]
+        assert sent[-1] == ("ct/drive/cmd", dict(
+            session=sid, seq=6, gear="D", throttle=1, brake=0, faults=faults,
+            shots=dict(range=2, format=1),
+        ))
+        report = dict(checks=[], expected={}, gate="pass", injected={})
+        emit("ct/report", dict(session="old", **report))
+        emit("ct/report", dict(session=sid, **report))
+        assert await ws.receive_json(timeout=1) == dict(t="report", id=sid, **report)
+        await ws.send_json(dict(t="end"))
+        assert (await ws.receive_json(timeout=1))["state"] == "ended"
+        assert sent[-1] == ("ct/drive/end", dict(session=sid, reason="user"))
+        emit("ct/report", dict(session=sid, **report))
+        assert await ws.receive_json(timeout=1) == dict(t="report", id=sid, **report)
+
+
+async def test_live_prestart_controls_belong_to_driver():
+    app = gateway.Gateway(replace(SETTINGS, source="live"))
+    driver = gateway.Peer(None)
+    app.join(driver, "first")
+    app.command("shot", dict(kind="format"))
+    app.command("ctl", dict(gear="D", throttle=1, brake=0))
+    app.depart(driver, "first", True)
+    app.join(gateway.Peer(None), "second")
+    assert app.controls["gear"] == "P" and app.controls["shots"]["format"] == 0
+    now = time.monotonic()
+    app.alive = dict(provider=now - 5, tests=now)
+    assert not app.ready()
+
+
+@pytest_asyncio.fixture
+async def live_bridge(monkeypatch):
+    from contextlib import aclosing, nullcontext
+    from types import SimpleNamespace
+
+    callbacks = {}
+    sent = []
+    events = []
+    session = SimpleNamespace(
+        declare_subscriber=lambda key, callback: callbacks.update({key: callback}),
+        put=lambda key, raw, **options: sent.append((key, json.loads(raw))),
+    )
+    monkeypatch.setattr(gateway.zenoh, "open", lambda config: nullcontext(session))
+    app = gateway.Gateway(replace(SETTINGS, source="live"))
+    app.broadcast = events.append
+
+    def emit(key, data):
+        raw = data if isinstance(data, bytes) else json.dumps(data).encode()
+        callbacks[key](SimpleNamespace(key_expr=key, payload=SimpleNamespace(to_bytes=lambda: raw)))
+
+    async with aclosing(app.bridge(None)) as bridge:
+        await anext(bridge)
+        app.alive = dict(provider=time.monotonic(), tests=time.monotonic())
+        try:
+            yield app, emit, sent, events
+        finally:
+            app.end("user")
+
+
+async def test_live_bad_sample_does_not_stop_consumer(live_bridge, caplog):
+    app, emit, _, events = live_bridge
+    app.start(None, {})
+    sid = app.session_id
+    emit("ct/view/tick", b"invalid_payload")
+    emit("ct/view/tick", [])
+    emit("ct/view/tick", {"invalid_payload": 1})
+    emit("ct/live/event", dict(session=sid))
+    emit("ct/view/tick", dict(session=sid, sim=0.1, can=[], vss=[], bad=[]))
+    async with asyncio.timeout(1):
+        while len(events) < 2:
+            await asyncio.sleep(0.01)
+    assert events[-1] == dict(t="tick", sim=0.1, can=[], vss=[], bad=[], ev=[])
+    assert [record.message for record in caplog.records] == [
+        "ct/view/tick 무시: JSONDecodeError", "ct/view/tick 무시: TypeError",
+        "ct/view/tick 무시: KeyError", "ct/live/event 무시: KeyError",
+    ]
+
+
+@pytest.mark.parametrize("service", ["provider", "tests"])
+async def test_live_heartbeat_loss_ends_session(live_bridge, service):
+    app, _, sent, events = live_bridge
+    app.start(None, {})
+    sid = app.session_id
+    app.alive[service] -= 5.1
+    async with asyncio.timeout(1):
+        while app.session_id:
+            await asyncio.sleep(0.01)
+    assert events[-1] == dict(t="session", state="ended", id=sid, reason="server")
+    assert sent[-1] == ("ct/drive/end", dict(session=sid, reason="server"))
+
+
+@pytest.mark.parametrize("reason", ["user", "limit", "idle"])
+async def test_live_provider_reason_forwarded_once(live_bridge, reason):
+    app, _, sent, events = live_bridge
+    app.start(None, {})
+    marker = dict(session=app.session_id, reason=reason)
+    for _ in range(2):
+        app.on_sample("ct/control/end", marker, time.monotonic())
+    assert events[1:] == [dict(t="session", state="ended", id=marker["session"], reason=reason)]
+    assert all(key != "ct/drive/end" for key, _ in sent)
+
+
+async def test_live_start_clears_only_shots(live_bridge):
+    app, _, sent, _ = live_bridge
+    app.command("ctl", dict(throttle=0.6, brake=0, gear="D"))
+    for kind in ("format", "range"):
+        app.command("shot", dict(kind=kind))
+    app.start(None, {})
+    assert sent[-1][1]["shots"] == dict(range=0, format=0)
+    assert sent[-1][1]["gear"] == "D" and sent[-1][1]["throttle"] == 0.6
+    app.command("shot", dict(kind="range"))
+    assert sent[-1][1]["shots"] == dict(range=1, format=0)

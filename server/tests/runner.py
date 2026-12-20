@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import time
 from pathlib import Path
 
@@ -10,7 +11,7 @@ import zenoh
 
 from controls import DRIVES_DIR, load_controls
 from expect import expected_verdicts
-from judge import INVALID_JSON, build_report, format_error, is_finite_number
+from judge import INVALID_JSON, _value_reason, build_report, format_error, is_finite_number
 from mapping import load_definitions, load_scenarios
 
 READY_FILE = Path("/tmp/ready")
@@ -99,6 +100,98 @@ def _write_signals(path, signals):
         stride *= 2
 
 
+def _publish(session, key, payload, *, drop=False):
+    session.put(
+        key, json.dumps(payload, ensure_ascii=False, allow_nan=False),
+        encoding=zenoh.Encoding.APPLICATION_JSON,
+        congestion_control=zenoh.CongestionControl.DROP if drop else zenoh.CongestionControl.BLOCK,
+    )
+
+
+class Monitor:
+    def __init__(self, start, definitions, ranges):
+        self.id = start["session"]
+        self.first = self.latest = start["first_ts"]
+        self.last = dict.fromkeys(definitions, self.first)
+        self.silent = set()
+        self.definitions = definitions
+        self.ranges = ranges
+        self.messages = []
+        self.end = None
+        self.deadline = time.monotonic() + 300 + TIMEOUT_MARGIN_SECONDS
+
+    def event(self, check, path, detail, ts):
+        return dict(session=self.id, t=round(ts - self.first, 3), check=check,
+                    path=path, detail=detail)
+
+    def accept(self, key, raw):
+        try:
+            payload = _parse_payload(raw)
+        except (ValueError, RecursionError):
+            payload = INVALID_JSON
+        if isinstance(payload, dict) and is_finite_number(payload.get("ts")):
+            if payload["ts"] < self.first:
+                return []
+        self.messages.append((key, payload, raw))
+        reason = format_error(key, payload, self.definitions)
+        if reason:
+            return [self.event("format", key.replace("/", "."), reason, self.latest)]
+        path, ts = payload["path"], payload["ts"]
+        self.latest = max(self.latest, ts)
+        events = []
+        reason = _value_reason(payload["value"], self.definitions[path], self.ranges.get(path, {}))
+        if reason:
+            events.append(self.event("range", path, reason, ts))
+        for name, last in self.last.items():
+            if name not in self.silent and round(self.latest - last, 6) > 0.3:
+                events.append(self.event("silent", name, "", self.latest))
+                self.silent.add(name)
+        self.last[path] = max(self.last[path], ts)
+        self.silent.discard(path)
+        return events
+
+    def report(self):
+        report, grouped = make_report("live", self.messages, self.end, self.definitions, self.ranges)
+        verdicts = {check["name"]: check["verdict"] for check in report["checks"]}
+        report.update(session=self.id, expected=report["expected_rule"],
+                      gate="pass" if verdicts == report["expected_rule"] else "fail")
+        return report, grouped
+
+
+def serve_live(session, definitions, ranges):
+    # 시작·신호·종료를 한 큐에서 발행 순서대로 받는다.
+    incoming = session.declare_subscriber("**")
+    current = None
+    heartbeat = 0
+    while True:
+        now = time.monotonic()
+        if now >= heartbeat:
+            _publish(session, "ct/alive/tests", {"commit": os.getenv("COMMIT", "dev")}, drop=True)
+            heartbeat = now + 2
+        if current and now >= current.deadline:
+            report, grouped = current.report()
+            _publish(session, "ct/report", report)
+            write_results(Path("/out/live") / current.id, report, grouped, current.messages, definitions)
+            current = None
+        sample = incoming.try_recv()
+        if sample is None:
+            time.sleep(0.005)
+            continue
+        key = str(sample.key_expr)
+        if key == "ct/control/start":
+            start = _parse_payload(sample.payload.to_bytes())
+            if re.fullmatch(r"[A-Za-z0-9_-]+", start["session"]):
+                current = Monitor(start, definitions, ranges)
+        elif current and key == "ct/control/end":
+            marker = _parse_payload(sample.payload.to_bytes())
+            if marker["session"] == current.id and current.end is None:
+                current.end = marker
+                current.deadline = now + 1
+        elif current and key.startswith("Vehicle/"):
+            for event in current.accept(key, sample.payload.to_bytes()):
+                _publish(session, "ct/live/event", event, drop=True)
+
+
 def main():
     scenario = os.environ.get("SCENARIO", "normal")
     if scenario not in load_scenarios():
@@ -124,18 +217,28 @@ def main():
     }))
     READY_FILE.unlink(missing_ok=True)
     with zenoh.open(config) as session:
+        if os.getenv("MODE") == "live":
+            return serve_live(session, definitions, project_ranges)
         signals = session.declare_subscriber("Vehicle/**")
         control = session.declare_subscriber("ct/control/end")
         messages, end = receive(
             signals, control, speed, require_injected=True, recording_seconds=recording_seconds,
         )
 
+    report, grouped = make_report(scenario, messages, end, definitions, project_ranges)
+    write_results(Path("/out") / scenario, report, grouped, messages, definitions)
+
+
+def make_report(scenario, messages, end, definitions, project_ranges):
     report, grouped = build_report(
         scenario, ((key, payload) for key, payload, _ in messages), end, definitions, project_ranges,
     )
     report["injected"] = end["injected"] if end is not None else {}
     report["expected_rule"] = expected_verdicts(report["injected"], report["published"], definitions)
-    output = Path("/out") / scenario
+    return report, grouped
+
+
+def write_results(output, report, grouped, messages, definitions):
     output.mkdir(parents=True, exist_ok=True)
     _write_signals(output / "signals.json", grouped)
     (output / "report.json").write_text(

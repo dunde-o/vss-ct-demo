@@ -64,6 +64,8 @@ class FaultPlan:
     def __init__(self, settings):
         self.fixed_drop = settings.get("drop", {})
         self.range_window = settings.get("range", (0.0, 0.0))
+        self.range_sent = False
+        self.range_unsent = []
         self.format_times = deque((due, 1) for due in settings.get("format", ()))
         self.missing = set(settings.get("missing", ()))
         self.noise = settings.get("noise", False)
@@ -100,6 +102,13 @@ class FaultPlan:
                 if event := self.open_drops.pop(can_id, None):
                     self.drops.append({**event, "to": until / 100})
 
+    def _unsent_range(self, elapsed):
+        start, stop = self.range_window
+        if self.range_sent or start >= stop or elapsed < start:
+            return None
+        # 속도 프레임이 전부 끊겨도 다음 누름이나 주행 종료 때 원래 만료 시각을 지킨다.
+        return {"from": round(start, 2), "to": round(min(stop, elapsed), 2)}
+
     def advance(self, tick, control, gear, *, allow_random=True):
         """한 틱의 조작을 첫 프레임 전에 적용한다."""
         elapsed = tick / 100
@@ -116,7 +125,10 @@ class FaultPlan:
                 continue
             self.shots[name] = total
             if name == "range":
+                if unsent := self._unsent_range(elapsed):
+                    self.range_unsent.append(unsent)
                 self.range_window = (elapsed, (tick + 100) / 100)
+                self.range_sent = False
             else:
                 self.format_times.append(((tick + 1) / 100, increase))
         if gear == "N" and self.neutral_since is None:
@@ -162,6 +174,7 @@ class FaultPlan:
             value += 400 if path == SPEED_PATH else self.rng.choice((-800, 800))
         if forced:
             value = 999.0
+            self.range_sent = True
         marked = forced or spike
         self.range_count += int(marked)
         return value, ts, "x" if marked else ""
@@ -169,6 +182,9 @@ class FaultPlan:
     def injected(self, elapsed):
         end = round(elapsed, 2)
         drops = self.drops + [{**event, "to": end} for event in self.open_drops.values()]
+        unsent = self.range_unsent.copy()
+        if window := self._unsent_range(round(elapsed, 6)):
+            unsent.append(window)
         neutral = self.neutral.copy()
         if self.neutral_since is not None:
             neutral.append({"from": self.neutral_since, "to": end})
@@ -176,6 +192,7 @@ class FaultPlan:
             "drop": sorted(drops, key=lambda event: (event["from"], event["id"])),
             "gear_n": neutral,
             "range": self.range_count,
+            "range_unsent": unsent,
             "format": self.format_count,
             "missing": sorted(self.missing_paths),
             "noise": self.noise_applied,

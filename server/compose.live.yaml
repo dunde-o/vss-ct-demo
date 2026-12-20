@@ -1,11 +1,37 @@
 name: vss-ct-live
 services:
+  zenohd:
+    image: eclipse/zenoh:1.10.2
+  provider:
+    build: ./provider
+    restart: unless-stopped
+    depends_on: [zenohd]
+    environment:
+      SOURCE: live
+      COMMIT: ${COMMIT:-dev}
+    volumes:
+      - ./data:/data:ro
+      - live-out:/out
+  tests:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile
+    restart: unless-stopped
+    depends_on: [zenohd]
+    environment:
+      MODE: live
+      COMMIT: ${COMMIT:-dev}
+    volumes:
+      - ./data:/data:ro
+      - live-out:/out
   gateway:
+    depends_on: [zenohd]
     build: ./gateway
-    env_file: .env
+    env_file: ${GATEWAY_ENV_FILE:-.env}
     environment:
       COMMIT: ${COMMIT:-dev}
-    ports: ["127.0.0.1:8080:8080"]
+      GATEWAY_SOURCE: live
+    ports: ["127.0.0.1:${GATEWAY_PORT:-8080}:8080"]
     read_only: true
     tmpfs: [/tmp]
     healthcheck:
@@ -28,6 +54,9 @@ services:
     build:
       context: ./gateway
       target: test
-    env_file: .env
+    env_file: ${GATEWAY_ENV_FILE:-.env}
     network_mode: service:gateway
-    command: ["python", "smoke.py"]
+    command: ["python", "live_smoke.py"]
+
+volumes:
+  live-out:

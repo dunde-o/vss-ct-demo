@@ -12,7 +12,9 @@ from provider import replay, scripted_frames
 
 EPOCH = 1767225600.0
 UNIT_PATH = "Vehicle.Cabin.Infotainment.HMI.SpeedUnit"
-EMPTY = {"drop": [], "gear_n": [], "range": 0, "format": 0, "missing": [], "noise": False}
+EMPTY = {
+    "drop": [], "gear_n": [], "range": 0, "range_unsent": [], "format": 0, "missing": [], "noise": False,
+}
 
 
 class Capture:
@@ -166,6 +168,54 @@ def test_range_counter_increase_restarts_open_window(dependencies, tmp_path):
     ]
 
 
+def test_range_shot_during_speed_drop(dependencies, tmp_path):
+    controls = {10: {"faults": {"drop": [599]}}, 23: {"shots": {"range": 1}},
+                150: {"faults": {"drop": []}}}
+    facts, trace = capture_drive(dependencies, 180, controls, tmp_path)
+    assert facts["range"] == 0
+    assert facts["range_unsent"] == [{"from": 0.23, "to": 1.23}]
+    assert not any(row.get("v") == 999.0 for row in trace)
+
+
+def test_range_shot_after_partial_speed_drop(dependencies, tmp_path):
+    controls = {20: {"faults": {"drop": [599]}, "shots": {"range": 1}},
+                70: {"faults": {"drop": []}}}
+    facts, trace = capture_drive(dependencies, 130, controls, tmp_path)
+    assert facts["range"] == sum(row.get("v") == 999.0 for row in trace) == 5
+    assert facts["range_unsent"] == []
+
+
+def test_range_shot_without_drop(dependencies, tmp_path):
+    facts, trace = capture_drive(dependencies, 130, {20: {"shots": {"range": 1}}}, tmp_path)
+    assert facts["range"] == sum(row.get("v") == 999.0 for row in trace) == 10
+    assert facts["range_unsent"] == []
+
+
+def test_unsent_range_closes_at_drive_end(dependencies, tmp_path):
+    controls = {0: {"faults": {"drop": [599]}}, 80: {"shots": {"range": 1}}}
+    facts, _ = capture_drive(dependencies, 100, controls, tmp_path)
+    assert facts["range"] == 0
+    assert facts["range_unsent"] == [{"from": 0.8, "to": 0.99}]
+
+
+def test_unsent_range_closes_on_next_shot(dependencies, tmp_path):
+    controls = {0: {"faults": {"drop": [599]}}, 15: {"shots": {"range": 1}},
+                43: {"shots": {"range": 2}}, 160: {"shots": {"range": 3}},
+                180: {"faults": {"drop": []}}}
+    facts, _ = capture_drive(dependencies, 270, controls, tmp_path)
+    assert facts["range"] == 8
+    assert facts["range_unsent"] == [{"from": 0.15, "to": 0.43}, {"from": 0.43, "to": 1.43}]
+
+
+def test_fixed_range_without_speed_ignores_random_spikes():
+    plan = FaultPlan({"range": (30.0, 31.0), "seed": 1, "range_p": 1})
+    assert plan.injected(29.999)["range_unsent"] == []
+    plan.modify(POWER_PATH, 0, EPOCH + 30, 30)
+    facts = plan.injected(60)
+    assert facts["range"] == 1
+    assert facts["range_unsent"] == [{"from": 30.0, "to": 31.0}]
+
+
 @pytest.mark.parametrize("seconds", [600, 601])
 def test_controls_maximum_duration(tmp_path, seconds):
     header = {"seed": 18, "epoch": EPOCH, "max_s": seconds, "missing": [], "noise": False}
@@ -176,3 +226,125 @@ def test_controls_maximum_duration(tmp_path, seconds):
             load_controls(path, load_definitions())
     else:
         assert load_controls(path, load_definitions()) == (header, 60_000, {})
+
+
+def test_live_replay_and_timeout(tmp_path, dependencies, monkeypatch):
+    dbc, definitions = dependencies
+    monkeypatch.setattr(provider.time, "time", lambda: EPOCH)
+    start = dict(session="demo", seed=12, max_s=300, missing=[], noise=False)
+    cmd = dict(session="demo", seq=1, gear="D", throttle=0.6, brake=0,
+               faults=dict(noise=True, range_p=0.1), shots=dict(range=1, format=1))
+
+    class CheckedCapture(Capture):
+        def put(self, key, raw, **options):
+            if key == "ct/control/end":
+                assert trace.stat().st_size > 0
+                assert load_controls(path, definitions)[1] == 230
+            super().put(key, raw, **options)
+
+    results = []
+    for index in range(2):
+        directory = tmp_path / str(index)
+        trace = directory / "demo/provider-trace.jsonl"
+        path = directory / "demo/controls.jsonl"
+        inputs = {0: [("cmd", dict(cmd, seq=0, gear="P")), ("cmd", cmd)],
+                  12: [("cmd", cmd)], 230: [("end", dict(session="demo"))]}
+        ticks = iter(range(30000))
+        session = CheckedCapture()
+        live = provider.LiveDrive(session, start, directory, lambda: inputs.get(next(ticks), ()))
+        live.run(dbc, definitions)
+        assert session.marker["session"] == "demo"
+        results.append(trace.read_bytes())
+    assert results[0] == results[1]
+    header, count, controls = load_controls(path, definitions)
+    assert list(controls) == [0, 200]
+    assert controls[0]["gear"] == "D"
+    assert controls[200] == dict(tick=200, throttle=0, brake=0.3)
+    plan = FaultPlan(header)
+    mapper = FrameMapper(dbc, definitions, "drive", plan=plan)
+    frames = scripted_frames(dbc, header, count, controls, plan)
+    replay(Capture(), frames, mapper, 1, tmp_path / "replayed")
+    assert (tmp_path / "replayed").read_bytes() == results[0]
+
+
+def test_live_idle_stops_after_braking(tmp_path, monkeypatch):
+    monkeypatch.setattr(provider, "wait_until", lambda _: None)
+    start = dict(session="idle", seed=1, max_s=300, missing=[], noise=False)
+    live = provider.LiveDrive(Capture(), start, tmp_path, lambda: ())
+    assert all(live.before_tick(tick) for tick in range(3200))
+    assert live.controls == {200: dict(tick=200, throttle=0, brake=0.3)}
+    assert not live.before_tick(3200)
+
+
+def test_live_cmd_and_end_same_tick(tmp_path, dependencies):
+    from hashlib import sha256
+
+    dbc, definitions = dependencies
+    start = dict(session="same_tick", seed=18, max_s=300, missing=[], noise=False)
+    cmd = dict(session=start["session"], seq=1, throttle=0.6, brake=0, gear="D",
+               faults={}, shots={})
+    inputs = iter([
+        [("cmd", cmd)],
+        [("cmd", dict(cmd, seq=2, brake=1)), ("end", dict(session=start["session"], reason="user"))],
+    ])
+    session = Capture()
+    live = provider.LiveDrive(session, start, tmp_path, lambda: next(inputs))
+    live.run(dbc, definitions)
+    header, ticks, controls = load_controls(live.output / "controls.jsonl", definitions)
+    assert ticks == 1 and list(controls) == [0]
+    assert session.marker["reason"] == "user"
+    plan = FaultPlan(header)
+    frames = scripted_frames(dbc, header, ticks, controls, plan)
+    mapper = FrameMapper(dbc, definitions, "drive", plan=plan)
+    replay(Capture(), frames, mapper, 1, tmp_path / "replayed")
+    original = (live.output / "provider-trace.jsonl").read_bytes()
+    assert sha256(original).digest() == sha256((tmp_path / "replayed").read_bytes()).digest()
+
+
+@pytest.mark.parametrize(("ticks", "reason"), [(2, "limit"), (3200, "idle")])
+def test_live_provider_end_reason(tmp_path, dependencies, ticks, reason):
+    session = Capture()
+    start = dict(session="demo", seed=1, max_s=300 if reason == "idle" else 0.02,
+                 missing=[], noise=False)
+    live = provider.LiveDrive(session, start, tmp_path, lambda: ())
+    live.run(*dependencies)
+    assert session.marker["reason"] == reason
+    assert live.ticks == ticks
+
+
+def test_live_ignores_invalid_drive_messages(tmp_path, dependencies, monkeypatch, caplog):
+    from types import SimpleNamespace
+
+    def sample(kind, raw):
+        return SimpleNamespace(key_expr=f"ct/drive/{kind}",
+                               payload=SimpleNamespace(to_bytes=lambda: raw))
+
+    start = dict(session="demo", seed=1, max_s=1, missing=[], noise=False)
+    cmd = dict(session="demo", seq=1, gear="D", throttle=0.6, brake=0, faults={}, shots={})
+    messages = iter([
+        sample("start", b"{}"), sample("start", b'{"session":"demo"}'),
+        sample("start", json.dumps(start).encode()), sample("cmd", b"invalid_payload"),
+        sample("cmd", b'{"session":"demo","seq":5}'),
+        sample("cmd", json.dumps(dict(cmd, faults=None)).encode()),
+        sample("cmd", json.dumps(cmd).encode()), None,
+        sample("end", b'{"session":"demo","reason":"user"}'), None,
+    ])
+
+    class StopLoop(Exception):
+        pass
+
+    def receive():
+        try:
+            return next(messages)
+        except StopIteration:
+            raise StopLoop
+
+    session = Capture()
+    session.declare_subscriber = lambda _: SimpleNamespace(try_recv=receive)
+    monkeypatch.setattr(provider, "Path", lambda _: tmp_path)
+    with pytest.raises(StopLoop):
+        provider.serve_live(session, *dependencies)
+    assert session.marker["reason"] == "user"
+    assert load_controls(tmp_path / "demo/controls.jsonl", dependencies[1])[2][0]["gear"] == "D"
+    assert len([r for r in caplog.records if "ct/drive/" in r.message]) == 5
+    assert "invalid_payload" not in caplog.text

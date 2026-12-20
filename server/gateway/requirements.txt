@@ -9,3 +9,5 @@ multidict==7.3.0
 propcache==0.5.4
 typing_extensions==4.16.0
 yarl==1.25.1
+# 실시간 주행 명령과 판정 구독
+eclipse-zenoh==1.10.2
