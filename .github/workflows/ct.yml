@@ -50,6 +50,30 @@ jobs:
           fi
           exit "$status"
 
+      - name: 실시간 주행과 관전
+        timeout-minutes: 3
+        run: |
+          export GATEWAY_ENV_FILE="$(mktemp)"
+          export GATEWAY_PORT=8081
+          live=(docker compose --env-file "$GATEWAY_ENV_FILE" -p vss-ct-l2 -f compose.live.yaml)
+          cleanup() {
+            result=$?
+            "${live[@]}" down -v || result=1
+            rm -f -- "$GATEWAY_ENV_FILE"
+            exit "$result"
+          }
+          trap cleanup EXIT
+          {
+            echo "GATEWAY_KEY=$(openssl rand -hex 32)"
+            echo "DRIVE_PASSWORD=$(openssl rand -hex 16)"
+            echo "ALLOWED_ORIGINS=http://127.0.0.1:8081"
+          } > "$GATEWAY_ENV_FILE"
+          for service in provider tests gateway gateway-smoke; do
+            "${live[@]}" build "$service"
+          done
+          "${live[@]}" up -d --wait
+          "${live[@]}" run --rm --no-deps -T gateway-smoke
+
       - name: 결과 올리기
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
