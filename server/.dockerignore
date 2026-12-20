@@ -1,5 +1,8 @@
 .git
-data/
+data/raw/
+**/*.pyc
+**/.env*
+**/gateway.env
 out/
 .env*
 **/__pycache__

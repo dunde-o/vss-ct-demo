@@ -4,7 +4,9 @@ services:
     image: eclipse/zenoh:1.10.2
     command: ["--rest-http-port", "8000"]
   provider:
-    build: ./provider
+    build:
+      context: .
+      dockerfile: provider/Dockerfile
     environment:
       SCENARIO: ${SCENARIO:-normal}
       SPEED: ${SPEED:-10}

@@ -29,7 +29,7 @@ tag=${TAG:-$(git log -1 --format=%h --abbrev=12 HEAD)}
 
 build_image() {
     local name=$1 image=$2 context=$1 dockerfile=$1/Dockerfile
-    if [[ "$name" == tests ]]; then
+    if [[ "$name" != gateway ]]; then
         context=.
     fi
     set -- -f "$dockerfile" -t "$image:$tag"

@@ -3,7 +3,9 @@ services:
   zenohd:
     image: eclipse/zenoh:1.10.2
   provider:
-    build: ./provider
+    build:
+      context: .
+      dockerfile: provider/Dockerfile
     restart: unless-stopped
     depends_on: [zenohd]
     environment:
