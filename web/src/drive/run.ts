@@ -1,3 +1,4 @@
+import ChangeLog from './changeLog';
 import type {
   BadRow, CanRow, EvRow, ServerMessage, VssRow,
 } from './messages';
@@ -63,6 +64,10 @@ export class Run {
   ticks = 0;
 
   seq = 0;
+
+  canLog = new ChangeLog<string>();
+
+  vssLog = new ChangeLog<VssRow[2]>();
 
   series: VssRow[][] = SIG.map(() => []);
 
@@ -131,11 +136,14 @@ export class Run {
         stat.hist.shift();
       }
       if (action === 'd') {
+        this.canLog.drop(id);
         const shelf = this.shelf[id] ?? { t0: t, n: 0, last: t };
         this.shelf[id] = { ...shelf, n: shelf.n + 1, last: t };
         return;
       }
-      this.can[id] = { ...stat, prev: stat.last || hex, last: hex };
+      this.canLog.note(id, t, hex);
+      // 직전 값과 같은 프레임은 prev를 건드리지 않아, 굵은 바이트가 마지막 변경에서 달라진 곳을 가리킨다.
+      this.can[id] = hex === stat.last ? stat : { ...stat, prev: stat.last || hex, last: hex };
       if (action === 'i') {
         fold += 1;
       } else {
@@ -164,6 +172,7 @@ export class Run {
       if (series.length > SERIES_MAX) {
         series.splice(0, SERIES_MAX / 6);
       }
+      this.vssLog.note(pi, t, value);
       this.last[pi] = row;
       this.vssFlow.push(row);
       this.vssN += 1;

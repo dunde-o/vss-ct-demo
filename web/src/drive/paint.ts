@@ -3,7 +3,9 @@ import {
   FIXED_H, LANES, LANE_DEF, MIN_PLOT_H, PEN_W,
 } from './paintBase';
 import type { Ctx, PaintOptions } from './paintBase';
-import { drawAxis, drawPen, drawRail } from './paintFrame';
+import {
+  drawAxis, drawPen, drawRail, drawRailLabels,
+} from './paintFrame';
 import drawLane from './paintLane';
 import type { Run } from './run';
 
@@ -45,4 +47,5 @@ export const paint = (canvas: HTMLCanvasElement, run: Run, c: Palette, o: PaintO
   LANE_DEF.forEach((def) => drawLane(cx, def));
   drawAxis(cx);
   drawPen(cx);
+  drawRailLabels(cx);
 };

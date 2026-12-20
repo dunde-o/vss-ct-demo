@@ -12,92 +12,112 @@ interface CanStatRow {
   hz: number;
   cut: boolean;
   bytes: { key: number; hex: string; changed: boolean }[];
-  act: string;
-  dropN: number;
+  recv: number;
+  dropped: number;
+  changed: number;
 }
+interface Bytes { key: number; hex: string; changed: boolean }
+interface CanChange { key: string; t: string; id: string; bytes: Bytes[]; same: number }
 export interface FlowRow {
   key: string; kind: 'frame' | 'fold' | 'shelf'; t?: string; id?: string; bytes?: string; text: string;
 }
-export interface CanData { stats: CanStatRow[]; lines: FlowRow[]; shelf: FlowRow[]; seq: number }
+export interface Totals { recv: number; changed: number }
+export interface CanData {
+  stats: CanStatRow[];
+  changes: CanChange[];
+  lines: FlowRow[];
+  shelf: FlowRow[];
+  seq: number;
+  totals: Totals;
+}
 
-// rows: 창 안에 들어가는 줄 수, flowOnly: '시간순' 보기(요약 줄 없음), all: 멈춤 중(보관한 줄 전부).
+// rows: 창 안에 들어가는 줄 수, flowOnly: '시간순' 보기(원본 흐름), all: 멈춤 중(보관한 줄 전부).
 export interface PaneOpts { rows: number; flowOnly: boolean; all: boolean; cacheKey?: number }
 
 const hexPairs = (hex: string): string[] => hex.match(/../g) ?? [];
 
+const diffBytes = (hex: string, prev: string | undefined): Bytes[] => {
+  const before = hexPairs(prev ?? hex);
+  return hexPairs(hex).map((b, i) => ({ key: i, hex: b, changed: b !== before[i] }));
+};
+
 const statRow = (run: Run, id: number): CanStatRow => {
   const stat = run.can[id];
   const rate = canRates(run).find((r) => r.id === id) ?? { id, passed: 0, dropped: 0 };
-  const sentN = rate.passed;
-  const dropN = rate.dropped;
-  const last = hexPairs(stat?.last || '0000000000000000');
-  const prev = hexPairs(stat?.prev || stat?.last || '0000000000000000');
+  const count = run.canLog.count(id);
   return {
     id: ID_HEX[id] ?? '',
-    hz: sentN,
-    cut: dropN > 0,
-    bytes: last.map((hex, i) => ({ key: i, hex, changed: hex !== prev[i] })),
-    act: dropN > 0 ? `폐기 ${dropN}` : `송신 ${sentN}`,
-    dropN,
+    hz: rate.passed,
+    cut: rate.dropped > 0,
+    bytes: diffBytes(stat?.last || '0000000000000000', stat?.prev),
+    recv: count.recv,
+    dropped: count.dropped,
+    changed: count.changed,
   };
 };
 
 // 여유가 0 이하면 빈 배열(slice(-0)은 전체를 돌려주므로 따로 막는다).
 const tail = <T>(rows: T[], room: number): T[] => (room <= 0 ? [] : rows.slice(-room));
 
+const canShelf = (run: Run): FlowRow[] => CAN_IDS.flatMap((id) => {
+  const s = run.shelf[id];
+  if (!s || s.n === 0 || run.sim - s.last > SHELF_HOLD_S) {
+    return [];
+  }
+  return [{
+    key: `shelf-${id}`, kind: 'shelf' as const, t: s.t0.toFixed(3), id: ID_HEX[id], text: `폐기 ×${s.n}`,
+  }];
+});
+
+// 통계 한 종류는 두 줄(ID·주기·마지막 데이터 / 받은·폐기·변경 수)을 차지한다.
+const STAT_LINES = 2;
+
 export const buildCan = (run: Run, o: PaneOpts): CanData => {
-  const shelf: FlowRow[] = CAN_IDS.flatMap((id) => {
-    const s = run.shelf[id];
-    if (!s || s.n === 0 || run.sim - s.last > SHELF_HOLD_S) {
-      return [];
-    }
-    return [{
-      key: `shelf-${id}`, kind: 'shelf' as const, t: s.t0.toFixed(3), id: ID_HEX[id], text: `폐기 ×${s.n}`,
-    }];
-  });
+  const shelf = canShelf(run);
   const stats = o.flowOnly ? [] : CAN_IDS.map((id) => statRow(run, id));
-  const room = o.all ? run.flow.length : Math.max(0, o.rows - stats.length - shelf.length);
-  const lines: FlowRow[] = tail(run.flow, room).map((line) => (line.kind === 'fold'
-    ? { key: `f${line.seq}`, kind: 'fold' as const, text: `생략 ${line.n}` }
-    : {
-      key: `c${line.seq}`,
-      kind: 'frame' as const,
-      t: line.t.toFixed(3),
-      id: ID_HEX[line.id],
-      bytes: hexPairs(line.hex).join(' '),
-      text: '송신',
-    }));
+  const totals = { recv: run.canLog.total('recv'), changed: run.canLog.total('changed') };
+  if (o.flowOnly) {
+    const room = o.all ? run.flow.length : Math.max(0, o.rows - shelf.length);
+    const lines: FlowRow[] = tail(run.flow, room).map((line) => (line.kind === 'fold'
+      ? { key: `f${line.seq}`, kind: 'fold' as const, text: `생략 ${line.n}` }
+      : {
+        key: `c${line.seq}`,
+        kind: 'frame' as const,
+        t: line.t.toFixed(3),
+        id: ID_HEX[line.id],
+        bytes: hexPairs(line.hex).join(' '),
+        text: '송신',
+      }));
+    return {
+      stats, changes: [], lines, shelf, seq: run.seq, totals,
+    };
+  }
+  const room = o.all ? run.canLog.lines.length : Math.max(0, o.rows - stats.length * STAT_LINES - shelf.length);
+  const changes = tail(run.canLog.lines, room).map((line): CanChange => ({
+    key: `m${line.seq}`,
+    t: line.t.toFixed(3),
+    id: ID_HEX[line.key] ?? '',
+    bytes: diffBytes(line.value, line.prev),
+    same: line.same,
+  }));
   return {
-    stats, lines, shelf, seq: run.seq,
+    stats, changes, lines: [], shelf, seq: run.canLog.n, totals,
   };
 };
 
-interface VssStat { name: string; value: string; changed: boolean; rate: number; ts: string }
+interface VssStat { name: string; value: string; changed: boolean; rate: number; recv: number; changedN: number }
 interface VssLine { key: string; t: string; name: string; value: string; changed: boolean }
+interface VssChange { key: string; t: string; name: string; value: string; same: number }
 export interface VssData {
-  stats: VssStat[]; lines: VssLine[]; shelf: { key: string; t: string; text: string }[]; seq: number;
+  stats: VssStat[];
+  changes: VssChange[];
+  lines: VssLine[];
+  shelf: { key: string; t: string; text: string }[];
+  seq: number;
+  totals: Totals;
 }
 
-export const buildVss = (run: Run, o: PaneOpts): VssData => {
-  const stats = o.flowOnly ? [] : SIG.map((name, pi): VssStat => {
-    const last = run.last[pi];
-    return {
-      name,
-      value: last ? fmtValue(pi, last[2]) : '--',
-      changed: last?.[3] === 'x',
-      rate: vssRate(run, pi),
-      ts: last ? f2(last[0]) : '',
-    };
-  });
-  const shelfN = Math.min(3, run.bad.filter((b) => run.sim - b[0] < SHELF_HOLD_S).length);
-  const room = o.all ? run.vssFlow.length : Math.max(0, o.rows - stats.length - shelfN);
-  const lines = tail(run.vssFlow, room).map((row) => ({
-    key: `${row[0]}-${row[1]}-${row[3]}`,
-    t: f2(row[0]),
-    name: SIG[row[1]] ?? `경로 ${row[1]}`,
-    value: fmtValue(row[1], row[2]),
-    changed: row[3] === 'x',
-  }));
+const badShelf = (run: Run) => {
   const recent = run.bad.filter((b) => run.sim - b[0] < SHELF_HOLD_S);
   const shelf = recent.slice(0, 2).map((b) => ({
     key: `b${b[0]}-${b[2].length}-${b[2].slice(0, 8)}`,
@@ -107,8 +127,47 @@ export const buildVss = (run: Run, o: PaneOpts): VssData => {
   if (recent.length > 2) {
     shelf.push({ key: 'bmore', t: '', text: `외 형식 오류 메시지 ${recent.length - 2}개` });
   }
+  return { shelf, shown: Math.min(3, recent.length) };
+};
+
+export const buildVss = (run: Run, o: PaneOpts): VssData => {
+  const { shelf, shown } = badShelf(run);
+  const totals = { recv: run.vssLog.total('recv'), changed: run.vssLog.total('changed') };
+  const stats = o.flowOnly ? [] : SIG.map((name, pi): VssStat => {
+    const last = run.last[pi];
+    const count = run.vssLog.count(pi);
+    return {
+      name,
+      value: last ? fmtValue(pi, last[2]) : '--',
+      changed: last?.[3] === 'x',
+      rate: vssRate(run, pi),
+      recv: count.recv,
+      changedN: count.changed,
+    };
+  });
+  if (o.flowOnly) {
+    const room = o.all ? run.vssFlow.length : Math.max(0, o.rows - shown);
+    const lines = tail(run.vssFlow, room).map((row) => ({
+      key: `${row[0]}-${row[1]}-${row[3]}`,
+      t: f2(row[0]),
+      name: SIG[row[1]] ?? `경로 ${row[1]}`,
+      value: fmtValue(row[1], row[2]),
+      changed: row[3] === 'x',
+    }));
+    return {
+      stats, changes: [], lines, shelf, seq: run.vssN, totals,
+    };
+  }
+  const room = o.all ? run.vssLog.lines.length : Math.max(0, o.rows - stats.length * STAT_LINES - shown);
+  const changes = tail(run.vssLog.lines, room).map((line): VssChange => ({
+    key: `v${line.seq}`,
+    t: f2(line.t),
+    name: SIG[line.key] ?? `경로 ${line.key}`,
+    value: fmtValue(line.key, line.value),
+    same: line.same,
+  }));
   return {
-    stats, lines, shelf, seq: run.vssN,
+    stats, changes, lines: [], shelf, seq: run.vssLog.n, totals,
   };
 };
 

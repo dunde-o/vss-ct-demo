@@ -50,7 +50,7 @@ interface Frozen<T> { run: Run; data: T }
 export const usePane = <T extends { seq: number }>(
   build: (run: Run, o: PaneOpts) => T,
   run: Run,
-  seqOf: (run: Run) => number = () => 0,
+  seqOf: (run: Run, view: PaneView) => number = () => 0,
 ) => {
   const [body, bodyEl, fit] = useFitRows();
   const [view, setViewState] = useState<PaneView>('table');
@@ -72,7 +72,7 @@ export const usePane = <T extends { seq: number }>(
     setFrozen((prev) => (prev ? null : { run, data: build(run, { rows: fit, flowOnly, all: true }) }));
   }, [build, run, fit, flowOnly]);
   const data = frozen ? frozen.data : live;
-  const fresh = frozen ? Math.max(0, seqOf(run) - frozen.data.seq) : 0;
+  const fresh = frozen ? Math.max(0, seqOf(run, view) - frozen.data.seq) : 0;
   useEffect(() => {
     if (frozen && bodyEl) {
       bodyEl.scrollTo({ top: bodyEl.scrollHeight });

@@ -13,7 +13,7 @@ export const LANES: [string, number][] = [
 ];
 export const PEN_W = 8;
 export const FIXED_H = LANES.reduce((sum, [key, h]) => (key === 'speed' || key === 'power' ? sum : sum + h), 0);
-export const MIN_PLOT_H = 48;
+export const MIN_PLOT_H = 30;
 export const LANE_DEF: { key: string; pi: number; lo: number; hi: number; label: string }[] = [
   {
     key: 'speed', pi: 0, lo: 0, hi: 200, label: 'Speed km/h',

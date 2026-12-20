@@ -71,6 +71,7 @@
 .row .id { width: 26px; font-weight: 500; }
 .row .hz { width: 56px; flex: none; text-align: right; }
 .row .hz.cut { color: var(--fault-ink); font-weight: 500; }
+.row .bytes { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .row .bytes b { font-weight: 700; }
 .row .bytes span { color: var(--ink-2); }
 .row .act { margin-left: auto; }
@@ -79,8 +80,10 @@
 .row .v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .row .raw { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .row .v .hit { background: var(--fault); color: #fff; padding: 0 3px; }
-.row .rate { width: 36px; flex: none; text-align: right; color: var(--ink-2); }
-.row .ts { flex: none; margin-left: auto; color: var(--ink-2); }
+.row.sub { color: var(--ink-3); font-family: var(--sans); padding-left: 38px; border-bottom-color: var(--line); }
+.row .cutn { color: var(--fault-ink); font-weight: 500; }
+.row .same { margin-left: auto; flex: none; color: var(--ink-3); font-family: var(--sans); }
+.stat .row:first-child { border-bottom: 0; }
 .row.fold { color: var(--ink-3); }
 .row.bad { color: var(--fault-ink); }
 .row.shelf { background: var(--fault-soft); box-shadow: inset 3px 0 0 var(--fault); }
@@ -110,7 +113,7 @@
 
 /* 높이 820 이하: 그래프와 줄 간격을 줄여 세 창이 각각 8줄 이상 보이게 한다. */
 @media (max-height: 820px) {
-  .out { grid-template-rows: 18px 28px 104px clamp(224px, 30dvh, 288px) minmax(0, 1fr); gap: 8px; }
+  .out { grid-template-rows: 18px 28px 100px 176px minmax(0, 1fr); gap: 8px; }
 }
 
 /* 1024~1279: 한 화면에 다 넣지 않고 창을 아래로 내린다(세로로 스크롤). */
