@@ -25,13 +25,13 @@ interface DetEvent { k: Ev; t: number; t1: number; n: number; sig: string }
 export interface Seg { key: string; label: string; from: number; to: number | null }
 interface Gap { pi: number; from: number; to: number | null }
 
-// 신호별 허용 범위(server/expectations.json): Speed 0~300, Power -500~500.
+// 신호별 허용 범위(server/expectations.json): Speed -40~300, Power -500~500.
 export const outOf = (pi: number, v: unknown): boolean => {
   if (typeof v !== 'number') {
     return false;
   }
   if (pi === 0) {
-    return v < 0 || v > 300;
+    return v < -40 || v > 300;
   }
   return pi === 2 && Math.abs(v) > 500;
 };

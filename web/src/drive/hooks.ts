@@ -11,11 +11,12 @@ export const useSeconds = (): number => {
   return sec;
 };
 
-// 신호(n)가 바뀌면 ms 동안 true. 상태는 렌더 중에 맞추고 타이머 콜백에서만 끈다.
+// 신호(n)가 늘면 ms 동안 true. 줄어드는 것(새 주행에서 카운터 초기화)은 새 신호가 아니라서 끈다.
+// 상태는 렌더 중에 맞추고 타이머 콜백에서만 끈다.
 export const useFlash = (n: number, ms: number): boolean => {
   const [state, setState] = useState({ seen: n, on: false });
   if (state.seen !== n) {
-    setState({ seen: n, on: n > 0 });
+    setState({ seen: n, on: n > state.seen });
   }
   useEffect(() => {
     if (!state.on) {

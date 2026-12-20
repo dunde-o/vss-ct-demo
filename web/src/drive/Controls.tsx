@@ -143,6 +143,14 @@ const GearKey = ({
   );
 };
 
+// 막힌 목표 기어별 안내 문구.
+const NOTES: Record<Gear, string> = {
+  R: '전진 중(2 km/h 이상)에는 R로 변경할 수 없습니다',
+  D: '후진 중(2 km/h 이상)에는 D로 변경할 수 없습니다',
+  P: '2 km/h 미만에서만 P로 변경할 수 있습니다',
+  N: '',
+};
+
 // 입력 콘솔의 조작부: 기어 4칸 + 기어 안내 한 줄 + 페달 2개.
 const Controls = ({ api, speed, gearNote }: Props) => (
   <>
@@ -151,7 +159,7 @@ const Controls = ({ api, speed, gearNote }: Props) => (
         <GearKey key={g} gear={g} current={api.gear} locked={!gearAllowed(api.gear, g, speed)} onPick={api.setGear} />
       ))}
     </div>
-    <p className="gearnote" role="status">{gearNote ? '2 km/h 미만에서만 변경할 수 있습니다' : ''}</p>
+    <p className="gearnote" role="status">{gearNote ? NOTES[api.noteTo] : ''}</p>
     <div className="pedals">
       <Pedal kind="brake" value={api.shown.brake} onPress={api.setPedal} />
       <Pedal kind="throttle" value={api.shown.throttle} onPress={api.setPedal} />

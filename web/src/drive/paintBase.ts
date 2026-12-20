@@ -8,6 +8,7 @@ export interface PaintOptions {
 }
 
 export const OUT_SPEED = 300;
+export const OUT_SPEED_LO = -40;
 export const LANES: [string, number][] = [
   ['rail', 8], ['speed', 96], ['power', 96], ['gear', 28], ['park', 20], ['unit', 20], ['axis', 20],
 ];
@@ -16,7 +17,7 @@ export const FIXED_H = LANES.reduce((sum, [key, h]) => (key === 'speed' || key =
 export const MIN_PLOT_H = 30;
 export const LANE_DEF: { key: string; pi: number; lo: number; hi: number; label: string }[] = [
   {
-    key: 'speed', pi: 0, lo: 0, hi: 200, label: 'Speed km/h',
+    key: 'speed', pi: 0, lo: -30, hi: 200, label: 'Speed km/h',
   },
   {
     key: 'power', pi: 2, lo: -60, hi: 180, label: 'Power kW',

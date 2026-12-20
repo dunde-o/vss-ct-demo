@@ -33,15 +33,24 @@ const GEAR_LOCK_KMH = 2;
 // 거부 알림은 같은 조합을 0.5초에 한 번만 오므로, 그 사이 같은 요청은 화면에서 막는다.
 const REJECT_HOLD_MS = 600;
 
-// server/provider/vehicle.py의 변속 규칙과 같게: N은 언제든, N에서 D는 속도와 무관하게, 그 밖의 변경은 2 km/h 미만에서만.
-export const gearAllowed = (from: Gear, to: Gear, kmh: number | null): boolean => from === to || to === 'N'
-  || (from === 'N' && to === 'D') || kmh === null || kmh < GEAR_LOCK_KMH;
+// server/provider/vehicle.py의 변속 규칙과 같게(속도는 전진 양수·후진 음수): N은 언제든,
+// R은 속도 < 2, D는 속도 > -2, P는 -2 < 속도 < 2일 때만 허용한다. 속도를 모르면(null) 화면에서 막지 않는다.
+export const gearAllowed = (from: Gear, to: Gear, kmh: number | null): boolean => {
+  if (from === to || to === 'N' || kmh === null) {
+    return true;
+  }
+  if (to === 'R') {
+    return kmh < GEAR_LOCK_KMH;
+  }
+  return kmh > -GEAR_LOCK_KMH && (to === 'D' || kmh < GEAR_LOCK_KMH);
+};
 
-// 속도를 믿을 수 있을 때만 값을 돌려준다(0.3초 넘게 끊겼거나 범위 밖·비유한 값이면 null). null이면 화면에서 막지 않고 서버 판정을 따른다.
+// 속도를 믿을 수 있을 때만 값을 돌려준다(0.3초 넘게 끊겼거나 -40~300 밖·비유한 값이면 null). null이면 화면에서 막지 않고 서버 판정을 따른다.
 export const knownSpeed = (run: Run): number | null => {
   const row = run.last[0];
   const v = row?.[2];
-  if (!row || typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 300 || Math.round((run.sim - row[0]) * 1000) > Math.round(SILENT_S * 1000)) {
+  if (!row || typeof v !== 'number' || !Number.isFinite(v) || v < -40 || v > 300
+    || Math.round((run.sim - row[0]) * 1000) > Math.round(SILENT_S * 1000)) {
     return null;
   }
   return v;
@@ -188,6 +197,8 @@ export const useControls = (send: Send, enabled: boolean, run: Run, resetKey: st
   }, [resetKey]);
 
   const [blockN, setBlockN] = useState(0);
+  // 마지막으로 막힌(화면 또는 서버 거부) 목표 기어. 안내 문구를 고르는 데 쓴다.
+  const [noteTo, setNoteTo] = useState<Gear>('R');
   // 같은 기어 재요청은 아무것도 바꾸지 않는다. 속도를 알 때 막힌 변속은 기어를 바꾸지 않고 안내만 띄운다.
   const setGear = useCallback((next: Gear) => {
     const cur = gearRef.current;
@@ -197,10 +208,12 @@ export const useControls = (send: Send, enabled: boolean, run: Run, resetKey: st
     const kmh = knownSpeed(run);
     const rej = lastReject.current;
     if (kmh === null && rej && cur === rej.from && next === rej.to && performance.now() - rej.at < REJECT_HOLD_MS) {
+      setNoteTo(next);
       setBlockN((n) => n + 1);
       return;
     }
     if (kmh !== null && !gearAllowed(cur, next, kmh)) {
+      setNoteTo(next);
       setBlockN((n) => n + 1);
       return;
     }
@@ -210,6 +223,7 @@ export const useControls = (send: Send, enabled: boolean, run: Run, resetKey: st
   // 서버가 변속을 거부하면, 보낸 기어가 거부된 기어(to)와 같을 때만 화면 기어와 송신용 기어를 차량의 실제 기어(from)로 되돌린다.
   const revertGear = useCallback((from: Gear, to: Gear) => {
     lastReject.current = { from, to, at: performance.now() };
+    setNoteTo(to);
     if (gearRef.current !== to) {
       return;
     }
@@ -218,7 +232,7 @@ export const useControls = (send: Send, enabled: boolean, run: Run, resetKey: st
   }, []);
 
   return {
-    gear, ...pedals, ...fault, setGear, revertGear, blockN,
+    gear, ...pedals, ...fault, setGear, revertGear, blockN, noteTo,
   };
 };
 

@@ -117,7 +117,7 @@ const Gauges = ({
         unit="km/h"
         value={hit(0, speed)}
         op={commanded ? speedOp : ''}
-        bar={barOf(speed, 0, 200)}
+        bar={barOf(typeof speed === 'number' ? Math.abs(speed) : speed, 0, 200)}
       />
       <Cell {...common} cls="power" pi={2} name="Power" unit="kW" value={hit(2, power)} op={powerOp} bar={barOf(power, -60, 180)} />
       <Cell

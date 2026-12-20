@@ -1,5 +1,5 @@
 import type { Ctx } from './paintBase';
-import { OUT_SPEED } from './paintBase';
+import { OUT_SPEED, OUT_SPEED_LO } from './paintBase';
 
 const LABEL_ROWS = [0, 1, 2];
 
@@ -148,10 +148,12 @@ export const drawPen = (cx: Ctx) => {
   const speed = run.last[0]?.[2];
   const ln = cx.lanes.speed;
   if (typeof speed === 'number' && ln) {
-    const v = speed > OUT_SPEED ? 200 : speed;
-    g.fillStyle = speed > OUT_SPEED ? c.fault : c.ink;
+    const out = speed > OUT_SPEED || speed < OUT_SPEED_LO;
+    const [lo, hi] = [-30, 200];
+    const v = Math.max(lo, Math.min(hi, out && speed > OUT_SPEED ? hi : speed));
+    g.fillStyle = out ? c.fault : c.ink;
     g.beginPath();
-    g.arc(cx.plotW, ln.y + 4 + (1 - v / 200) * (ln.h - 8), 3, 0, Math.PI * 2);
+    g.arc(cx.plotW, ln.y + 4 + (1 - (v - lo) / (hi - lo)) * (ln.h - 8), 3, 0, Math.PI * 2);
     g.fill();
   }
 };

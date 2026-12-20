@@ -18,10 +18,11 @@ export const END_TEXT: Record<string, string> = {
   idle: '조작 없음으로 종료',
   server: '시험 서버 응답 없음',
 };
-const OUT_OF_RANGE = 300;
+const SPEED_MIN = -40;
+const SPEED_MAX = 300;
 
 export const summaryOf = (run: Run, seed: number | null): string => {
-  const speeds = (run.series[0] ?? []).flatMap((r) => (typeof r[2] === 'number' && r[2] <= OUT_OF_RANGE ? [r[2]] : []));
+  const speeds = (run.series[0] ?? []).flatMap((r) => (typeof r[2] === 'number' && r[2] >= SPEED_MIN && r[2] <= SPEED_MAX ? [r[2]] : []));
   const gears: string[] = [];
   const parkRows = run.series[4] ?? [];
   let parkIndex = 0;
@@ -39,7 +40,11 @@ export const summaryOf = (run: Run, seed: number | null): string => {
   });
   const parts = [`${run.sim.toFixed(1)}초`];
   if (speeds.length > 0) {
-    parts.push(`최고 ${Math.round(Math.max(...speeds))} km/h`);
+    parts.push(`최고 ${Math.round(Math.max(0, ...speeds))} km/h`);
+    const back = Math.min(...speeds);
+    if (back < -0.5) {
+      parts.push(`후진 최고 ${Math.round(-back)} km/h`);
+    }
   }
   if (gears.length > 0) {
     parts.push(`기어 ${gears.join('→')}`);
