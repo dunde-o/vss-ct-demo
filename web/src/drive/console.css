@@ -17,12 +17,7 @@
 }
 .gear.on { background: var(--c-ink); border-color: var(--c-ink); color: var(--c-bg); }
 .gear.off { color: var(--c-ink-3); }
-.gear small { font-family: var(--sans); font-size: 12px; line-height: 12px; font-weight: 400; color: var(--c-ink-3); }
-.gear.on small { color: var(--c-bg); }
-.gearnote {
-  position: absolute; top: 52px; left: 0; right: 0; z-index: 2; padding: 4px 8px; font-size: 12px;
-  color: var(--c-fault); background: var(--c-raise); border: 1px solid var(--c-line); border-radius: var(--radius);
-}
+.gearnote { flex: none; height: 16px; margin: 0; font-size: 12px; line-height: 16px; color: var(--c-fault); white-space: nowrap; overflow: hidden; }
 
 .pedals { flex: 1; min-height: 120px; display: grid; grid-template-columns: 1fr 1.3fr; gap: 10px; }
 .pedal {
@@ -82,7 +77,6 @@
   .pedals { min-height: 96px; }
   .fxcol { gap: 6px; }
   .fx { padding: 6px 10px; gap: 4px; }
-  .gearnote { top: 48px; }
 }
 @media (max-width: 1279px) {
   .console { grid-column: 1; }

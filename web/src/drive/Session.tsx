@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useLayoutEffect } from 'react';
 import DriveScreen from './DriveScreen';
 import { useHotkeys } from './Controls';
 import { useCooldown, useCountdown, useFlash } from './hooks';
@@ -52,14 +52,15 @@ const Session = ({ token, onExpired, onLeave }: Props) => {
   const cooldownAt = view.reject?.why === 'cooldown' ? view.reject.at : 0;
   const blocked = useCooldown(view.endedAt, cooldownAt, view.limits.cooldown_s);
   const holdLeft = useCountdown(Math.ceil(view.holdS), view.seat === 'held' ? view.seatN : 0);
-  const gearRejectN = view.reject?.why === 'gear' ? view.reject.n : 0;
-  const gearNote = useFlash(gearRejectN, GEAR_NOTE_MS);
+  const gearReject = view.reject?.why === 'gear' ? view.reject : null;
+  const gearRejectN = gearReject?.n ?? 0;
+  const gearNote = useFlash(gearRejectN + api.blockN, GEAR_NOTE_MS);
   const { revertGear } = api;
-  useEffect(() => {
-    if (gearRejectN > 0) {
-      revertGear();
+  useLayoutEffect(() => {
+    if (gearReject?.from && gearReject.to) {
+      revertGear(gearReject.from, gearReject.to);
     }
-  }, [gearRejectN, revertGear]);
+  }, [gearReject, revertGear]);
 
   if (view.report) {
     return <Report view={view} onAgain={actions.handleAgain} onLeave={actions.handleLeave} />;

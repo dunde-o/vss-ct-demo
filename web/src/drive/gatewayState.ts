@@ -1,5 +1,5 @@
 import type {
-  CheckResult, Injected, Limits, Seat, ServerMessage,
+  CheckResult, GearName, Injected, Limits, Seat, ServerMessage,
 } from './messages';
 import type { Run } from './run';
 import { createRun } from './run';
@@ -32,7 +32,7 @@ export interface DriveView {
   ended: string;
   endedAt: number;
   report: ReportData | null;
-  reject: { why: string; n: number; at: number } | null;
+  reject: { why: string; n: number; at: number; from?: GearName; to?: GearName } | null;
   lagN: number;
   reportedId: string;
   endedId: string;
@@ -164,7 +164,12 @@ export const applyOther = (acc: DriveView, msg: ServerMessage, now: number): Dri
     case 'report':
       return applyReport(acc, msg, now);
     case 'reject':
-      return { ...acc, reject: { why: msg.why, n: (acc.reject?.n ?? 0) + 1, at: now } };
+      return {
+        ...acc,
+        reject: {
+          why: msg.why, n: (acc.reject?.n ?? 0) + 1, at: now, from: msg.from, to: msg.to,
+        },
+      };
     default:
       return acc;
   }

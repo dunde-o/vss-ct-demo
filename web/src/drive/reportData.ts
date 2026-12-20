@@ -1,5 +1,5 @@
-import { GEAR_LABEL } from './format';
-import type { Injected } from './messages';
+import { gearLabel } from './format';
+import type { Injected, VssRow } from './messages';
 import { PATH_NAMES } from './messages';
 import type { Run, Seg } from './run';
 import { SIG } from './run';
@@ -23,8 +23,16 @@ const OUT_OF_RANGE = 300;
 export const summaryOf = (run: Run, seed: number | null): string => {
   const speeds = (run.series[0] ?? []).flatMap((r) => (typeof r[2] === 'number' && r[2] <= OUT_OF_RANGE ? [r[2]] : []));
   const gears: string[] = [];
+  const parkRows = run.series[4] ?? [];
+  let parkIndex = 0;
+  let park: VssRow[2] | undefined;
   (run.series[3] ?? []).forEach((r) => {
-    const g = GEAR_LABEL[String(r[2])] ?? '?';
+    // 같은 시각까지 온 주차 잠금 값을 따라간다.
+    for (let next = parkRows[parkIndex]; next !== undefined && next[0] <= r[0]; next = parkRows[parkIndex]) {
+      [, , park] = next;
+      parkIndex += 1;
+    }
+    const g = gearLabel(r[2], park);
     if (gears.at(-1) !== g) {
       gears.push(g);
     }
@@ -57,7 +65,6 @@ export const injectedLines = (inj: Injected): string[] => {
       const paths = d.paths.map(pathName).join(', ');
       return `${hexId(d.id)} 끊김 ${span(d.from, d.to)}${paths ? ` · 영향 신호 ${paths}` : ''}`;
     }),
-    ...inj.gear_n.map((d) => `N 기어 ${span(d.from, d.to)}`),
     ...(inj.range > 0 ? [`범위 이탈 값 ${inj.range}개`] : []),
     ...inj.range_unsent.map((d) => `범위 이탈 주입 미송신 ${span(d.from, d.to)} · 속도 프레임 끊김 구간과 겹침`),
     ...(inj.format > 0 ? [`형식 오류 메시지 ${inj.format}개`] : []),
@@ -70,9 +77,6 @@ export const injectedLines = (inj: Injected): string[] => {
 export const injectedRail = (inj: Injected): Seg[] => [
   ...inj.drop.map((d) => ({
     key: `drop-${d.id}-${d.from}`, label: `${hexId(d.id)} 끊김`, from: d.from, to: d.to,
-  })),
-  ...inj.gear_n.map((d) => ({
-    key: `n-${d.from}`, label: 'N 기어', from: d.from, to: d.to,
   })),
 ];
 

@@ -22,7 +22,6 @@ const CHECK_NAMES = ['arrival', 'range', 'interval', 'format'];
 
 export interface Injected {
   drop: { id: number; from: number; to: number; paths: string[] }[];
-  gear_n: { from: number; to: number }[];
   range: number;
   // 속도 프레임 끊김과 겹쳐 999.0을 한 번도 싣지 못한 범위 이탈 주입 구간
   range_unsent: { from: number; to: number }[];
@@ -42,13 +41,15 @@ export type ServerMessage = | {
   | {
     t: 'report'; id: string; checks: CheckResult[]; expected?: Record<string, string>; gate: string; injected?: Injected;
   }
-  | { t: 'reject'; why: string };
+  | { t: 'reject'; why: string; from?: GearName; to?: GearName };
 
+export type GearName = 'P' | 'R' | 'N' | 'D';
 type Obj = Record<string, unknown>;
 
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isStr = (v: unknown): v is string => typeof v === 'string';
+const isGearName = (v: unknown): boolean => v === 'P' || v === 'R' || v === 'N' || v === 'D';
 const isList = (v: unknown, row: (r: unknown) => boolean): boolean => Array.isArray(v) && v.every(row);
 const isVerdict = (v: unknown): boolean => v === 'pass' || v === 'fail';
 const isOfficial = (v: unknown): boolean => isVerdict(v) || v === 'na';
@@ -85,7 +86,8 @@ const VALID: Record<string, (m: Obj) => boolean> = {
     && (m.lag === undefined || isNum(m.lag)),
   report: (m) => isStr(m.id) && hasAllChecks(m.checks) && isVerdict(m.gate) && isExpected(m.expected)
     && (m.injected === undefined || isObj(m.injected)),
-  reject: (m) => isStr(m.why),
+  // 변속 거부는 차량 실제 기어(from)와 거부된 기어(to, N 제외, from과 다름)가 없으면 무시한다.
+  reject: (m) => isStr(m.why) && (m.why !== 'gear' || (isGearName(m.from) && isGearName(m.to) && m.to !== 'N' && m.from !== m.to)),
 };
 
 // 서버가 준 injected를 빠진 칸 없이 맞춘다(모양이 달라도 화면이 깨지지 않게).
@@ -102,7 +104,6 @@ const normInjected = (raw: Obj): Injected => {
   );
   return {
     drop: drops,
-    gear_n: spans(raw.gear_n),
     range: isNum(raw.range) ? raw.range : 0,
     range_unsent: spans(raw.range_unsent),
     format: isNum(raw.format) ? raw.format : 0,

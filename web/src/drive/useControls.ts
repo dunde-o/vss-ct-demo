@@ -1,7 +1,7 @@
 import {
-  useCallback, useEffect, useRef, useState,
+  useCallback, useEffect, useLayoutEffect, useRef, useState,
 } from 'react';
-import type { Run } from './run';
+import { SILENT_S, type Run } from './run';
 
 export type Gear = 'P' | 'R' | 'N' | 'D';
 export type PedalKind = 'throttle' | 'brake';
@@ -29,6 +29,24 @@ const NO_FAULTS: Faults = {
 
 type Send = (payload: Record<string, unknown>) => void;
 
+const GEAR_LOCK_KMH = 2;
+// 거부 알림은 같은 조합을 0.5초에 한 번만 오므로, 그 사이 같은 요청은 화면에서 막는다.
+const REJECT_HOLD_MS = 600;
+
+// server/provider/vehicle.py의 변속 규칙과 같게: N은 언제든, N에서 D는 속도와 무관하게, 그 밖의 변경은 2 km/h 미만에서만.
+export const gearAllowed = (from: Gear, to: Gear, kmh: number | null): boolean => from === to || to === 'N'
+  || (from === 'N' && to === 'D') || kmh === null || kmh < GEAR_LOCK_KMH;
+
+// 속도를 믿을 수 있을 때만 값을 돌려준다(0.3초 넘게 끊겼거나 범위 밖·비유한 값이면 null). null이면 화면에서 막지 않고 서버 판정을 따른다.
+export const knownSpeed = (run: Run): number | null => {
+  const row = run.last[0];
+  const v = row?.[2];
+  if (!row || typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 300 || Math.round((run.sim - row[0]) * 1000) > Math.round(SILENT_S * 1000)) {
+    return null;
+  }
+  return v;
+};
+
 const quant = (v: number): number => Math.round(v / STEP) * STEP;
 const hexId = (id: number): string => `0x${id.toString(16).toUpperCase()}`;
 export const dropLabel = (ids: number[]): string => (ids.length === 1 ? hexId(ids[0] ?? 0) : `${ids.length}개`);
@@ -41,16 +59,11 @@ const faultMessage = (f: Faults) => ({
 const faultKey = (f: Faults): string => JSON.stringify(faultMessage(f));
 
 // 누르고 있는 입력(페달·키)을 모아 20Hz로 ctl을 보낸다. 바뀐 게 없어도 0.5초마다 다시 보낸다(생존 신호).
-const usePedalLoop = (send: Send, enabled: boolean, gear: Gear) => {
+const usePedalLoop = (send: Send, enabled: boolean, gearRef: { current: Gear }) => {
   const [shown, setShown] = useState(ZERO);
   const pads = useRef(ZERO);
   const keys = useRef({ up: 0, down: 0 });
-  const gearRef = useRef<Gear>(gear);
   const lastSent = useRef({ key: '', at: 0 });
-
-  useEffect(() => {
-    gearRef.current = gear;
-  }, [gear]);
 
   const release = useCallback(() => {
     pads.current = ZERO;
@@ -89,7 +102,7 @@ const usePedalLoop = (send: Send, enabled: boolean, gear: Gear) => {
       window.removeEventListener('blur', release);
       document.removeEventListener('visibilitychange', handleHide);
     };
-  }, [enabled, send, release]);
+  }, [enabled, send, release, gearRef]);
 
   const setPedal = useCallback((kind: PedalKind, value: number) => {
     pads.current = { ...pads.current, [kind]: value };
@@ -157,9 +170,9 @@ const useFaults = (send: Send, run: Run) => {
 export const useControls = (send: Send, enabled: boolean, run: Run, resetKey: string) => {
   const [gear, setGearState] = useState<Gear>('P');
   const [seenKey, setSeenKey] = useState(resetKey);
-  const prevGear = useRef<Gear>('P');
-  const gearNow = useRef<Gear>('P');
-  const pedals = usePedalLoop(send, enabled, gear);
+  const gearRef = useRef<Gear>('P');
+  const lastReject = useRef<{ from: Gear; to: Gear; at: number } | null>(null);
+  const pedals = usePedalLoop(send, enabled, gearRef);
   const fault = useFaults(send, run);
   const { reset } = fault;
 
@@ -169,18 +182,43 @@ export const useControls = (send: Send, enabled: boolean, run: Run, resetKey: st
     setGearState('P');
     reset();
   }
-  useEffect(() => {
-    gearNow.current = gear;
-  }, [gear]);
+  useLayoutEffect(() => {
+    gearRef.current = 'P';
+    lastReject.current = null;
+  }, [resetKey]);
 
+  const [blockN, setBlockN] = useState(0);
+  // 같은 기어 재요청은 아무것도 바꾸지 않는다. 속도를 알 때 막힌 변속은 기어를 바꾸지 않고 안내만 띄운다.
   const setGear = useCallback((next: Gear) => {
-    prevGear.current = gearNow.current;
+    const cur = gearRef.current;
+    if (next === cur) {
+      return;
+    }
+    const kmh = knownSpeed(run);
+    const rej = lastReject.current;
+    if (kmh === null && rej && cur === rej.from && next === rej.to && performance.now() - rej.at < REJECT_HOLD_MS) {
+      setBlockN((n) => n + 1);
+      return;
+    }
+    if (kmh !== null && !gearAllowed(cur, next, kmh)) {
+      setBlockN((n) => n + 1);
+      return;
+    }
+    gearRef.current = next;
     setGearState(next);
+  }, [run]);
+  // 서버가 변속을 거부하면, 보낸 기어가 거부된 기어(to)와 같을 때만 화면 기어와 송신용 기어를 차량의 실제 기어(from)로 되돌린다.
+  const revertGear = useCallback((from: Gear, to: Gear) => {
+    lastReject.current = { from, to, at: performance.now() };
+    if (gearRef.current !== to) {
+      return;
+    }
+    gearRef.current = from;
+    setGearState(from);
   }, []);
-  const revertGear = useCallback(() => setGearState(prevGear.current), []);
 
   return {
-    gear, ...pedals, ...fault, setGear, revertGear,
+    gear, ...pedals, ...fault, setGear, revertGear, blockN,
   };
 };
 

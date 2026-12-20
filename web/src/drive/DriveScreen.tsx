@@ -7,6 +7,7 @@ import Gauges from './Gauges';
 import type { GaugeMode } from './Gauges';
 import type { Phase } from './phase';
 import StatusBar from './StatusBar';
+import { knownSpeed } from './useControls';
 import type { Controls as ControlsApi } from './useControls';
 import type { DriveView } from './useGateway';
 import { CanPane, DetPane, VssPane } from './Windows';
@@ -28,12 +29,9 @@ const gaugeMode = (view: DriveView, phase: Phase): GaugeMode => {
   return ['disc', 'error', 'closed'].includes(phase) ? 'stale' : 'live';
 };
 
-const lastSpeed = (view: DriveView): number => {
-  const v = view.run.last[0]?.[2];
-  return typeof v === 'number' && v <= 300 ? v : 0;
-};
+const lastSpeed = (view: DriveView): number | null => knownSpeed(view.run);
 
-interface BodyProps { api: ControlsApi; panel: ReactNode; speed: number; gearNote: boolean; muted: boolean }
+interface BodyProps { api: ControlsApi; panel: ReactNode; speed: number | null; gearNote: boolean; muted: boolean }
 
 // 콘솔 본문: 상태 패널이 있으면 패널 아래에 결함 격자를 비활성으로 그려 콘솔 모양을 유지한다.
 const ConsoleBody = ({

@@ -1,11 +1,11 @@
 import { useCallback, useEffect } from 'react';
 import type { KeyboardEvent as ReactKeyEvent, PointerEvent } from 'react';
+import { gearAllowed } from './useControls';
 import type { Controls as ControlsApi, Gear, PedalKind } from './useControls';
 
-interface Props { api: ControlsApi; speed: number; gearNote: boolean }
+interface Props { api: ControlsApi; speed: number | null; gearNote: boolean }
 
 const GEARS: Gear[] = ['P', 'R', 'N', 'D'];
-const GEAR_LOCK_KMH = 2;
 const KEY_PRESS = 0.6;
 const LABEL: Record<PedalKind, string> = { brake: '브레이크', throttle: '가속' };
 const KEY_HINT: Record<PedalKind, string> = { brake: '↓ S', throttle: '↑ W' };
@@ -130,30 +130,28 @@ const GearKey = ({
   gear, current, locked, onPick,
 }: GearProps) => {
   const handleClick = useCallback(() => onPick(gear), [gear, onPick]);
-  const off = locked && gear !== 'N' && gear !== current;
   return (
     <button
       type="button"
-      className={`gear${gear === current ? ' on' : ''}${off ? ' off' : ''}`}
+      className={`gear${gear === current ? ' on' : ''}${locked ? ' off' : ''}`}
       aria-pressed={gear === current}
-      aria-disabled={off}
+      aria-disabled={locked}
       onClick={handleClick}
     >
       {gear}
-      {gear === 'N' && <small>매핑 없음</small>}
     </button>
   );
 };
 
-// 입력 콘솔의 조작부: 기어 4칸 + 페달 2개. 안내 줄은 콘솔 맨 아래(DriveScreen)에 둔다.
+// 입력 콘솔의 조작부: 기어 4칸 + 기어 안내 한 줄 + 페달 2개.
 const Controls = ({ api, speed, gearNote }: Props) => (
   <>
-    {gearNote && <p className="gearnote" role="status">2 km/h 미만에서만 변경할 수 있습니다</p>}
     <div className="gears">
       {GEARS.map((g) => (
-        <GearKey key={g} gear={g} current={api.gear} locked={speed >= GEAR_LOCK_KMH} onPick={api.setGear} />
+        <GearKey key={g} gear={g} current={api.gear} locked={!gearAllowed(api.gear, g, speed)} onPick={api.setGear} />
       ))}
     </div>
+    <p className="gearnote" role="status">{gearNote ? '2 km/h 미만에서만 변경할 수 있습니다' : ''}</p>
     <div className="pedals">
       <Pedal kind="brake" value={api.shown.brake} onPress={api.setPedal} />
       <Pedal kind="throttle" value={api.shown.throttle} onPress={api.setPedal} />
