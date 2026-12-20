@@ -348,3 +348,66 @@ def test_live_ignores_invalid_drive_messages(tmp_path, dependencies, monkeypatch
     assert load_controls(tmp_path / "demo/controls.jsonl", dependencies[1])[2][0]["gear"] == "D"
     assert len([r for r in caplog.records if "ct/drive/" in r.message]) == 5
     assert "invalid_payload" not in caplog.text
+
+
+class ShiftCapture(Capture):
+    def __init__(self):
+        super().__init__()
+        self.rejections = []
+
+    def put(self, key, raw, **options):
+        if key == "ct/live/reject":
+            self.rejections.append(json.loads(raw))
+        super().put(key, raw, **options)
+
+
+def test_live_gear_rejection_throttled(tmp_path, dependencies, monkeypatch):
+    import vehicle
+
+    class MovingVehicle(vehicle.Vehicle):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.speed = 40 / 3.6
+            self.gear = "D"
+
+    monkeypatch.setattr(vehicle, "Vehicle", MovingVehicle)
+    session = ShiftCapture()
+    start = dict(session="moving", seed=1, max_s=1.1, missing=[], noise=False)
+    requests = dict.fromkeys(range(10), "R")
+    requests.update({49: "R", 50: "R", 51: "N", 52: "D"})
+    ticks = iter(range(110))
+
+    def poll():
+        tick = next(ticks)
+        if tick in (10, 50):
+            assert len(session.rejections) == 1
+        if tick == 51:
+            assert len(session.rejections) == 2
+        if tick in requests:
+            yield "cmd", dict(session="moving", seq=tick, throttle=0, brake=0,
+                              gear=requests[tick], faults={}, shots={})
+
+    provider.LiveDrive(session, start, tmp_path, poll).run(*dependencies)
+    expected = {"session": "moving", "why": "gear", "from": "D", "to": "R", "kmh": 40.0}
+    assert session.rejections == [expected, dict(expected, kmh=38.3)]
+
+
+def test_live_gear_rejection_per_pair(tmp_path):
+    session = ShiftCapture()
+    start = dict(session="pairs", seed=1, max_s=1, missing=[], noise=False)
+    live = provider.LiveDrive(session, start, tmp_path, lambda: ())
+    for tick, gear in enumerate(("R", "P", "R", "P")):
+        live.reject_gear(tick, "D", gear, 40)
+    assert [event["to"] for event in session.rejections] == ["R", "P"]
+
+
+def test_scripted_gear_rejection_is_silent(dependencies, caplog):
+    dbc, definitions = dependencies
+    header = dict(epoch=EPOCH, seed=1)
+    controls = {0: dict(gear="D", throttle=1), 100: dict(gear="R")}
+    plan = FaultPlan(header)
+    frames = scripted_frames(dbc, header, 110, controls, plan)
+    session = ShiftCapture()
+    replay(session, frames, FrameMapper(dbc, definitions, "drive", plan=plan), 1)
+    assert "D → R 전환 거부" in caplog.text
+    assert session.rejections == []

@@ -602,3 +602,42 @@ async def test_live_start_clears_only_shots(live_bridge):
     assert sent[-1][1]["gear"] == "D" and sent[-1][1]["throttle"] == 0.6
     app.command("shot", dict(kind="range"))
     assert sent[-1][1]["shots"] == dict(range=1, format=0)
+
+
+async def test_live_gear_rejection_driver_only(live_bridge):
+    app, emit, _, events = live_bridge
+    driver, viewer = gateway.Peer(None), gateway.Peer(None)
+    app.driver = driver
+    app.peers.update((driver, viewer))
+    app.start(driver, {})
+    rejection = {"session": app.session_id, "why": "gear", "from": "D", "to": "R", "kmh": 40.0}
+    emit("ct/live/reject", dict(rejection, session="old"))
+    emit("ct/live/reject", rejection)
+    emit("ct/view/tick", dict(session=app.session_id, sim=0.1, can=[], vss=[], bad=[]))
+    async with asyncio.timeout(1):
+        while events[-1]["t"] != "tick":
+            await asyncio.sleep(0.01)
+    assert [json.loads(raw) for raw, _ in driver.queue] == [{"t": "reject", "why": "gear", "from": "D", "to": "R"}]
+    assert not viewer.queue
+    assert [event["t"] for event in events] == ["session", "tick"]
+    app.end("user")
+    app.on_sample("ct/live/reject", rejection, time.monotonic())
+    assert len(driver.queue) == 1 and not viewer.queue
+
+
+async def test_live_bad_gear_rejection_is_ignored(live_bridge, caplog):
+    app, emit, _, _ = live_bridge
+    driver = gateway.Peer(None)
+    app.start(driver, {})
+    rejection = {"session": app.session_id, "why": "gear", "from": "D", "to": "R", "kmh": 40.0}
+    app.on_sample("ct/live/reject", rejection, time.monotonic())
+    app.driver = driver
+    emit("ct/live/reject", dict(session=app.session_id, why="gear"))
+    emit("ct/live/reject", dict(rejection, kmh="invalid_payload"))
+    emit("ct/live/reject", rejection)
+    async with asyncio.timeout(1):
+        await driver.pending.wait()
+    assert [json.loads(raw) for raw, _ in driver.queue] == [{"t": "reject", "why": "gear", "from": "D", "to": "R"}]
+    assert [record.message for record in caplog.records] == [
+        "ct/live/reject 무시: KeyError", "ct/live/reject 무시: ValueError",
+    ]

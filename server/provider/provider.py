@@ -123,6 +123,7 @@ def scripted_frames(dbc, header, ticks, controls, plan, *, live=None):
     for tick, frame, gear in drive_frames(
         dbc, controls, ticks, header["epoch"], extend=plan.needs_tick,
         before_tick=live.before_tick if live else None,
+        on_shift_rejected=live.reject_gear if live else None,
     ):
         if tick != previous_tick:
             plan.advance(tick, controls.get(tick, {}), gear, allow_random=tick < (live.ticks if live else ticks))
@@ -150,6 +151,17 @@ class LiveDrive:
         self.last_cmd = 0
         self.next_view = 1
         self.offset = 0
+        self.last_rejection = {}
+
+    def reject_gear(self, tick, current, requested, kmh):
+        pair = (current, requested)
+        previous = self.last_rejection.get(pair)
+        if previous is not None and tick - previous < 50:
+            return
+        self.last_rejection[pair] = tick
+        put_json(self.session, "ct/live/reject", {
+            "session": self.id, "why": "gear", "from": current, "to": requested, "kmh": round(kmh, 1),
+        })
 
     def before_tick(self, tick):
         if tick >= self.ticks:

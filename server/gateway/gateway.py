@@ -290,6 +290,19 @@ class Gateway:
             self.alive[key.split("/")[-1]] = received
             return
         sid = data["session"]
+        if key == "ct/live/reject":
+            if not isinstance(sid, str) or not sid:
+                raise ValueError
+            if sid != self.session_id or self.driver is None:
+                return
+            kmh = data["kmh"]
+            if (data["why"] != "gear" or data["from"] not in ("P", "R", "N", "D")
+                    or data["to"] not in ("P", "R", "D") or data["from"] == data["to"]
+                    or type(kmh) not in (float, int) or not math.isfinite(kmh) or kmh < 0):
+                raise ValueError
+            # 차량의 실제 기어(from)와 거부된 기어(to)를 함께 보내 화면이 실제 기어로 되돌리게 한다.
+            self.driver.enqueue(_dump({"t": "reject", "why": "gear", "from": data["from"], "to": data["to"]}))
+            return
         if key == "ct/report":
             if sid == (self.session_id or self.previous_id):
                 self.broadcast(dict(t="report", id=sid, **{
@@ -348,7 +361,7 @@ class Gateway:
         with zenoh.open(config) as self.zenoh:
             subscriptions = [
                 self.zenoh.declare_subscriber(key, enqueue(inbox))
-                for key in ("ct/alive/*", "ct/control/*", "ct/view/tick", "ct/live/event")
+                for key in ("ct/alive/*", "ct/control/*", "ct/view/tick", "ct/live/event", "ct/live/reject")
             ]
             subscriptions.append(self.zenoh.declare_subscriber("ct/report", enqueue(reports)))
             task = asyncio.create_task(consume())

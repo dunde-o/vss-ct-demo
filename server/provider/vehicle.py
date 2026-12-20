@@ -11,7 +11,8 @@ SPEED_LIMITS = {"D": 200 / 3.6, "R": 30 / 3.6}
 
 
 class Vehicle:
-    def __init__(self):
+    def __init__(self, on_shift_rejected=None):
+        self.on_shift_rejected = on_shift_rejected
         self.speed = 0.0
         self.gear = "P"
         self.throttle = self.brake = 0.0
@@ -33,6 +34,8 @@ class Vehicle:
         elif (self.gear, gear) != ("N", "D") and self.speed * 3.6 >= 2:
             logging.warning("%s틱: %.2f km/h에서 %s → %s 전환 거부", tick,
                             self.speed * 3.6, self.gear, gear)
+            if self.on_shift_rejected is not None:
+                self.on_shift_rejected(tick, self.gear, gear, self.speed * 3.6)
             return
         self.gear = gear
 
@@ -76,9 +79,9 @@ def _templates(dbc, recording):
 
 
 def drive_frames(dbc, controls, ticks, epoch, *, extend=None, before_tick=None,
-                 recording=DATA_DIR / "candump-60s.log"):
+                 on_shift_rejected=None, recording=DATA_DIR / "candump-60s.log"):
     """틱 번호, CAN 프레임, 적용된 기어를 발행 순서대로 돌려준다."""
-    vehicle = Vehicle()
+    vehicle = Vehicle(on_shift_rejected=on_shift_rejected)
     templates = _templates(dbc, recording)
     counters = {
         can_id: [name for name in values if "Counter" in name]
