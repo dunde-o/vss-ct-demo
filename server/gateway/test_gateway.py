@@ -655,3 +655,19 @@ async def test_live_reverse_speed_rejection(live_bridge):
     assert json.loads(app.driver.queue[0][0]) == {
         "t": "reject", "why": "gear", "from": "N", "to": "D",
     }
+
+
+@pytest.mark.parametrize("trusted", [False, True])
+async def test_caddy_login_ip(aiohttp_client, monkeypatch, trusted):
+    monkeypatch.setattr(gateway, "LOGIN_DELAY", 0)
+    client = await aiohttp_client(gateway.create_app(replace(SETTINGS, trust_caddy=trusted)))
+
+    async def attempt(peer, password, **extra):
+        headers = {**KEY, "X-Real-IP": peer, **extra}
+        return await client.post("/api/login", headers=headers, json={"password": password})
+
+    for _ in range(5):
+        assert (await attempt("192.0.2.1", "wrong")).status == 401
+    assert (await attempt("192.0.2.1", PASSWORD)).status == 429
+    assert (await attempt("192.0.2.2", PASSWORD)).status == (200 if trusted else 429)
+    assert (await attempt("192.0.2.1", PASSWORD, **{"X-Client-IP": "192.0.2.3"})).status == 200

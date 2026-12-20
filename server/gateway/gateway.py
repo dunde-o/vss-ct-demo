@@ -47,6 +47,7 @@ class Settings:
     speed: float = 1
     commit: str = "dev"
     source: str = "recording"
+    trust_caddy: bool = False
 
     @classmethod
     def from_env(cls):
@@ -69,6 +70,7 @@ class Settings:
             key, password, frozenset(origin.strip() for origin in origins if origin.strip()),
             ttl, port, os.environ.get("RECORDING", "combined"), speed,
             os.environ.get("COMMIT", "dev"), os.environ.get("GATEWAY_SOURCE", "recording"),
+            os.environ.get("TRUST_CADDY") == "1",
         )
 
 
@@ -431,7 +433,9 @@ class Gateway:
         ))
 
     async def login(self, request):
-        ip = request.headers.get("X-Client-IP") or request.remote
+        # 인증된 웹 서버의 IP를 우선하고, 배포 환경에서만 Caddy가 덮어쓴 헤더를 사용한다.
+        peer = request.headers.get("X-Real-IP") if self.settings.trust_caddy else None
+        ip = request.headers.get("X-Client-IP") or peer or request.remote
         now = time.time()
         if (retry := self.limits.retry_at(ip, now)) > now:
             return web.json_response(dict(error="locked", retry_at=math.ceil(retry)), status=429)
