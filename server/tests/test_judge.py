@@ -125,7 +125,7 @@ def test_malformed_messages_do_not_count_as_samples(definitions, messages):
     assert {path: len(samples) for path, samples in signals.items()} == expected_counts
     reason = report["checks"][-1]["reason"]
     assert all(text in reason for text in (
-        "깨진 메시지 5개", "JSON 파싱 오류", "누락 키 ts", "누락 키 value",
+        "형식 오류 메시지 5개", "JSON 파싱 오류", "누락 키 ts", "누락 키 value",
         "Zenoh 키와 path 불일치", "JSON 객체 아님",
     ))
 
@@ -250,7 +250,7 @@ def test_received_trace_preserves_order_and_judge_reasons(definitions, tmp_path,
     ]
     report, _ = build_report("bad_format", ((key, payload) for key, payload, _ in messages), marker, definitions, {})
     assert report["malformed"] == 5
-    assert report["checks"][-1]["reason"] == "깨진 메시지 5개 (" + ", ".join(f"{reason} 1개" for reason in reasons) + ")"
+    assert report["checks"][-1]["reason"] == "형식 오류 메시지 5개 (" + ", ".join(f"{reason} 1개" for reason in reasons) + ")"
 
 
 def test_live_monitor_and_gate(definitions, messages):

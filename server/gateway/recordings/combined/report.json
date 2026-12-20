@@ -43,7 +43,7 @@
     {
       "name": "format",
       "verdict": "fail",
-      "reason": "깨진 메시지 5개 (JSON 파싱 오류 1개, 누락 키 ts 1개, 누락 키 value 1개, Zenoh 키와 path 불일치 1개, JSON 객체 아님 1개)",
+      "reason": "형식 오류 메시지 5개 (JSON 파싱 오류 1개, 누락 키 ts 1개, 누락 키 value 1개, Zenoh 키와 path 불일치 1개, JSON 객체 아님 1개)",
       "failed_signals": [
         "Vehicle.Speed"
       ]

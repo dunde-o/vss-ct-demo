@@ -157,7 +157,7 @@ def _judge_samples(signals, malformed, end, definitions, project_ranges):
     if malformed:
         reasons = Counter(reason for _, reason in malformed)
         summary = ", ".join(f"{reason} {count}개" for reason, count in reasons.items())
-        format_reason = f"깨진 메시지 {len(malformed)}개 ({summary})"
+        format_reason = f"형식 오류 메시지 {len(malformed)}개 ({summary})"
     return [
         _check("arrival", arrival_failures),
         _check("range", range_failures),
