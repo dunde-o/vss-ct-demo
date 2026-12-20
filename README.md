@@ -7,8 +7,8 @@
 | 경로 | 내용 |
 | --- | --- |
 | `server/` | 도커 쪽 전부. provider(CAN을 VSS로 바꿔 보내고 결함을 넣음), tests(검사 4종으로 판정), gateway(웹이 붙는 입구), 시나리오와 기대표, 실행 스크립트 |
-| `web/` | Next.js 화면. 결과(`/`)와 운전(`/drive`) |
-| `.github/workflows/ct.yml` | `server/`가 바뀐 main push에서 단위 테스트, 시나리오 8개, 게이트를 돌리고 통과하면 이미지를 올린다 |
+| `web/` | Next.js 운전 화면(`/`). 로그인, 실시간 주행과 관전, 결과지 |
+| `.github/workflows/ct.yml` | `server/`가 바뀐 main push에서 단위 테스트, 시나리오 10개와 게이트, 실시간 주행 스모크를 돌리고 통과하면 이미지를 올린다 |
 
 ## 실행
 
@@ -19,8 +19,7 @@
 ```sh
 (
 cd server
-scripts/run-all.sh             # 시나리오 8개를 차례로 돌리고 게이트로 판정한다
-python3 scripts/export_web.py  # out/의 결과를 ../web/public/runs/로 내보낸다
+scripts/run-all.sh   # 시나리오 10개를 차례로 돌리고 게이트로 판정한다
 )
 ```
 
@@ -28,26 +27,21 @@ python3 scripts/export_web.py  # out/의 결과를 ../web/public/runs/로 내보
 - 기록은 기본 10배속으로 재생한다. `SPEED=1 scripts/run-all.sh`처럼 바꿀 수 있다.
 - 결과는 `server/out/<시나리오>/`에 남는다. 게이트는 실제 판정이 `expected.json`과 같으면 통과다.
 
-### 결과 화면
+### 실시간 주행과 운전 화면
 
 Node 24(`web/.nvmrc`)와 pnpm이 필요하다.
 
 ```sh
-cd web
-pnpm install
-pnpm dev   # http://localhost:3000
-```
-
-첫 화면은 `web/public/runs`의 정적 JSON만 읽으므로 gateway 없이도 열린다.
-
-### gateway와 운전 화면
-
-```sh
 cp server/.env.example server/.env    # GATEWAY_KEY, DRIVE_PASSWORD, ALLOWED_ORIGINS(http://localhost:3000)를 채운다
-docker compose -f server/compose.live.yaml up -d --build   # 127.0.0.1:8080
+docker compose -f server/compose.live.yaml up -d --build   # zenohd, provider, tests, gateway(127.0.0.1:8080)
 cp web/.env.example web/.env.local    # 같은 GATEWAY_KEY와 로컬 주소를 채운다
-(cd web && pnpm dev)                  # http://localhost:3000/drive
+(cd web && pnpm install && pnpm dev)  # http://localhost:3000
 ```
+
+- 왼쪽 입력 콘솔에서 기어, 가속·브레이크 페달, 결함 주입을 조작하면 gateway가 provider로 전달하고, provider의 가상 차량이 그 조작으로 CAN 프레임을 만든다. 오른쪽 출력 기록지는 계기, 신호 그래프, CAN·VSS 로그, 주행 중 감지를 보여 준다.
+- 주행을 끝내면 tests가 판정한 결과지(검사 4종, 서버 기대값과의 일치, 주입한 결함)가 온다.
+- 운전석은 한 명이다. 같은 주소로 들어온 다른 사람은 같은 주행을 관전한다. 나가기나 주행 종료는 운전석을 바로 비우고, 연결이 갑자기 끊기면 같은 로그인에만 10초 동안 맡아 둔다.
+- 주행은 종료할 때까지 이어지고 안전 상한은 5분이다. 조작 명령이 2초 끊기면 페달을 놓고 약하게 제동하며, 32초 끊기면 주행을 끝낸다.
 
 - gateway는 `X-Gateway-Key` 헤더가 맞는 HTTP 요청에만 답하고, 나머지는 본문 없는 404로 답한다. 키는 Next 서버 쪽 Route Handler만 들고 있다.
 - WebSocket은 로그인 토큰과 허용 Origin이 맞아야 열린다.
@@ -91,7 +85,7 @@ server/scripts/images.sh push gateway     # 이름을 주면 그것만
 | drive_clean | - | 가상 차량 30초 주행. D로 가속, 타력, 제동, 정지 뒤 R로 후진, P. | 모두 통과 |
 | drive_faults | 변환 앞과 뒤 | 가상 차량 20초 주행 중 0x257을 2초 끊고, 속도를 1초 동안 999.0 km/h로 바꾸고, 깨진 메시지 5개를 보낸다. | 값 범위·간격·형식 실패 |
 
-- 화면이 쓰는 시나리오 설명은 `server/scenarios.json`에 있다.
+- 시나리오 설명은 `server/scenarios.json`에 있다.
 - 표본이 없는 신호는 도착 검사가 잡고 간격 검사는 건너뛴다.
 - 무작위는 고정 seed라 결과가 매번 같다.
 - 게이트는 실제 판정이 `expected.json`과 같은지에 더해, 넣은 결함으로 계산한 기대 판정(`server/tests/expect.py`)이 `expected.json`과 같은지도 본다.
@@ -114,6 +108,7 @@ server/scripts/images.sh push gateway     # 이름을 주면 그것만
 
 - `faults`: 끊을 CAN ID(`drop`, 켜면 최소 0.5초), 확률 결함(`drop_p`·`format_p`는 매 초, `range_p`는 표본마다), 약한 잡음(`noise`).
 - `shots`: 버튼 누른 횟수 누계. `range`가 늘면 그 틱부터 1초 동안 속도 999.0, `format`이 늘면 누름마다 깨진 메시지 5개.
+  범위 이탈 버튼을 누른 뒤 속도 프레임이 끊겨 999.0을 한 번도 보내지 못하면 해당 구간을 결과의 `injected.range_unsent`에 기록한다.
 - `max_s`는 600초 이하. 잘못된 값은 시작 전에 거부한다.
 
 ## 출처와 라이선스
