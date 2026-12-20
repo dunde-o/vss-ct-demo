@@ -76,8 +76,6 @@ class FaultPlan:
         self.drop_since = {}
         self.open_drops = {}
         self.drops = []
-        self.neutral_since = None
-        self.neutral = []
         self.range_count = self.format_count = 0
         self.missing_paths = set()
         self.noise_applied = False
@@ -109,7 +107,7 @@ class FaultPlan:
         # 속도 프레임이 전부 끊겨도 다음 누름이나 주행 종료 때 원래 만료 시각을 지킨다.
         return {"from": round(start, 2), "to": round(min(stop, elapsed), 2)}
 
-    def advance(self, tick, control, gear, *, allow_random=True):
+    def advance(self, tick, control, *, allow_random=True):
         """한 틱의 조작을 첫 프레임 전에 적용한다."""
         elapsed = tick / 100
         self.faults = control.get("faults", self.faults)
@@ -131,11 +129,6 @@ class FaultPlan:
                 self.range_sent = False
             else:
                 self.format_times.append(((tick + 1) / 100, increase))
-        if gear == "N" and self.neutral_since is None:
-            self.neutral_since = elapsed
-        if gear != "N" and self.neutral_since is not None:
-            self.neutral.append({"from": self.neutral_since, "to": elapsed})
-            self.neutral_since = None
 
     def needs_tick(self, tick):
         return bool(self.format_times) or any(
@@ -185,12 +178,8 @@ class FaultPlan:
         unsent = self.range_unsent.copy()
         if window := self._unsent_range(round(elapsed, 6)):
             unsent.append(window)
-        neutral = self.neutral.copy()
-        if self.neutral_since is not None:
-            neutral.append({"from": self.neutral_since, "to": end})
         return {
             "drop": sorted(drops, key=lambda event: (event["from"], event["id"])),
-            "gear_n": neutral,
             "range": self.range_count,
             "range_unsent": unsent,
             "format": self.format_count,

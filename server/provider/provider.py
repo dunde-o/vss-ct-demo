@@ -120,13 +120,13 @@ def replay(session, frames, mapper, speed, trace_path=None, *, include_injected=
 
 def scripted_frames(dbc, header, ticks, controls, plan, *, live=None):
     previous_tick = -1
-    for tick, frame, gear in drive_frames(
+    for tick, frame, _ in drive_frames(
         dbc, controls, ticks, header["epoch"], extend=plan.needs_tick,
         before_tick=live.before_tick if live else None,
         on_shift_rejected=live.reject_gear if live else None,
     ):
         if tick != previous_tick:
-            plan.advance(tick, controls.get(tick, {}), gear, allow_random=tick < (live.ticks if live else ticks))
+            plan.advance(tick, controls.get(tick, {}), allow_random=tick < (live.ticks if live else ticks))
             previous_tick = tick
         yield frame
 

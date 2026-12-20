@@ -10,8 +10,9 @@ from mapping import SIGNAL_PATHS
 
 SPEED, POWER, GEAR, PARK, UNIT = SIGNAL_PATHS
 BASE_COUNTS = dict(zip(SIGNAL_PATHS, (539, 570, 570, 570, 539), strict=True))
-BASE_FACTS = {"drop": [], "gear_n": [], "range": 0, "format": 0, "missing": [], "noise": False}
+BASE_FACTS = {"drop": [], "range": 0, "format": 0, "missing": [], "noise": False}
 SPEED_DROP = {"id": 599, "from": 30.0, "to": 59.99, "paths": [SPEED, UNIT]}
+GEAR_DROP = {"id": 280, "from": 12.0, "to": 13.5, "paths": [GEAR, PARK]}
 POWER_DROP = {"id": 614, "from": 40.0, "to": 59.99, "paths": [POWER]}
 FILE_EXPECTED = Path(__file__).resolve().with_name("expected.json")
 if not FILE_EXPECTED.is_file():
@@ -22,8 +23,8 @@ if not FILE_EXPECTED.is_file():
     ({"range": 1}, {}, {"range"}),
     ({"format": 1}, {}, {"format"}),
     ({"drop": [SPEED_DROP]}, {}, {"interval"}),
-    ({"gear_n": [{"from": 12.0, "to": 13.5}]}, {GEAR: 0}, {"arrival", "interval"}),
-    ({"gear_n": [{"from": 12.0, "to": 13.5}]}, {GEAR: 0, PARK: 0}, {"arrival"}),
+    ({"drop": [GEAR_DROP]}, {GEAR: 0}, {"arrival", "interval"}),
+    ({"drop": [GEAR_DROP]}, {GEAR: 0, PARK: 0}, {"arrival"}),
     ({"missing": [GEAR]}, {GEAR: 0}, {"arrival"}),
     ({"noise": True}, {}, set()),
     ({}, {}, set()),
@@ -53,7 +54,7 @@ def test_file_scenarios_match_expected(scenario, facts, counts):
 
 def test_no_publications_cannot_fail_interval():
     verdicts = expected_verdicts(
-        {**BASE_FACTS, "drop": [SPEED_DROP], "gear_n": [{"from": 0.0, "to": 1.0}]},
+        {**BASE_FACTS, "drop": [SPEED_DROP, GEAR_DROP]},
         dict.fromkeys(SIGNAL_PATHS, 0),
         SIGNAL_PATHS,
     )

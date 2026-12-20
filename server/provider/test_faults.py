@@ -11,9 +11,10 @@ import provider
 from provider import replay, scripted_frames
 
 EPOCH = 1767225600.0
+PARK_PATH = "Vehicle.Powertrain.Transmission.IsParkLockEngaged"
 UNIT_PATH = "Vehicle.Cabin.Infotainment.HMI.SpeedUnit"
 EMPTY = {
-    "drop": [], "gear_n": [], "range": 0, "range_unsent": [], "format": 0, "missing": [], "noise": False,
+    "drop": [], "range": 0, "range_unsent": [], "format": 0, "missing": [], "noise": False,
 }
 
 
@@ -82,16 +83,40 @@ def test_short_drop_extends_drive(dependencies, tmp_path):
     assert sum(row.get("a") == "d" for row in trace) == 25
 
 
-def test_neutral_extends_drive_and_warns_once_per_path(dependencies, tmp_path, caplog):
+def test_neutral_extends_drive_without_fault(dependencies, tmp_path, caplog):
     facts, trace = capture_drive(dependencies, 100, {80: {"gear": "N"}}, tmp_path)
-    assert facts["gear_n"] == [{"from": 0.8, "to": 1.29}]
+    assert facts == EMPTY
     assert max(row["t"] for row in trace if row["k"] == "f") == round(EPOCH + 1.29, 6)
-    warnings = [record for record in caplog.records if "DI_GEAR_N" in record.message]
+    assert "DI_GEAR_N" not in caplog.text
+
+
+def test_park_and_neutral_publish_continuously(dependencies, tmp_path):
+    facts, trace = capture_drive(dependencies, 200, {50: {"gear": "N"}}, tmp_path)
+    assert facts == EMPTY
+    expected_times = [EPOCH + tick / 100 for tick in range(0, 200, 10)]
+    gears = [row for row in trace if row.get("path") == GEAR_PATH]
+    locks = [row for row in trace if row.get("path") == PARK_PATH]
+    assert [row["t"] for row in gears] == expected_times
+    assert [row["t"] for row in locks] == expected_times
+    assert all(type(row["v"]) is int and row["v"] == 0 for row in gears)
+    assert all(row["v"] is True for row in locks[:5])
+    assert all(row["v"] is False for row in locks[5:])
+
+
+def test_unmapped_gear_sna_warns_once_per_path(dependencies, caplog):
+    mapper = FrameMapper(*dependencies, "normal")
+    # 0x118의 21~23번 비트에 DI_GEAR_SNA(7)를 넣는다.
+    data = (7 << 21).to_bytes(8, "little")
+    for offset in (0.0, 0.1, 0.2):
+        frame = can.Message(timestamp=EPOCH + offset, arbitration_id=0x118,
+                            data=data, is_extended_id=False)
+        assert list(mapper.samples(frame, EPOCH)) == []
+
+    warnings = [r.message for r in caplog.records
+                if r.levelname == "WARNING" and "DI_GEAR_SNA" in r.message]
     assert len(warnings) == 2
-    assert all(
-        row["t"] < EPOCH + 0.8
-        for row in trace if row.get("path") in (GEAR_PATH, "Vehicle.Powertrain.Transmission.IsParkLockEngaged")
-    )
+    for path in (GEAR_PATH, PARK_PATH):
+        assert sum(path in message for message in warnings) == 1
 
 
 def test_unchanged_shot_counters_do_not_repeat(dependencies, tmp_path):

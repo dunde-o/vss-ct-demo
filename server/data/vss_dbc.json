@@ -10805,6 +10805,10 @@
                         "to": 0
                       },
                       {
+                        "from": "DI_GEAR_N",
+                        "to": 0
+                      },
+                      {
                         "from": "DI_GEAR_INVALID",
                         "to": 0
                       },
@@ -10887,6 +10891,10 @@
                       {
                         "from": "DI_GEAR_P",
                         "to": true
+                      },
+                      {
+                        "from": "DI_GEAR_N",
+                        "to": false
                       },
                       {
                         "from": "DI_GEAR_INVALID",

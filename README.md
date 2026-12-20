@@ -62,8 +62,8 @@ server/scripts/images.sh push gateway     # 이름을 주면 그것만
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | DI_uiSpeed | 0x257 | Vehicle.Speed | float | - | 0~300 | - | km/h | 100 | - |
 | RearPower266 | 0x266 | Vehicle.Powertrain.ElectricMotor.Power | int16 | - | -500~500 | kW | kW | 100 | - |
-| DI_gear | 0x118 | Vehicle.Powertrain.Transmission.CurrentGear | int8 | - | - | - | - | 100 | DI_GEAR_D→1, DI_GEAR_P→0, DI_GEAR_INVALID→0, DI_GEAR_R→-1 |
-| DI_gear | 0x118 | Vehicle.Powertrain.Transmission.IsParkLockEngaged | boolean | - | - | - | - | 100 | DI_GEAR_D→false, DI_GEAR_P→true, DI_GEAR_INVALID→false, DI_GEAR_R→false |
+| DI_gear | 0x118 | Vehicle.Powertrain.Transmission.CurrentGear | int8 | - | - | - | - | 100 | DI_GEAR_D→1, DI_GEAR_P→0, DI_GEAR_N→0, DI_GEAR_INVALID→0, DI_GEAR_R→-1 |
+| DI_gear | 0x118 | Vehicle.Powertrain.Transmission.IsParkLockEngaged | boolean | - | - | - | - | 100 | DI_GEAR_D→false, DI_GEAR_P→true, DI_GEAR_N→false, DI_GEAR_INVALID→false, DI_GEAR_R→false |
 | DI_uiSpeedUnits | 0x257 | Vehicle.Cabin.Infotainment.HMI.SpeedUnit | string | METERS_PER_SECOND, MILES_PER_HOUR, KILOMETERS_PER_HOUR | - | - | - | 100 | DI_SPEED_MPH→MILES_PER_HOUR, DI_SPEED_KPH→KILOMETERS_PER_HOUR |
 
 - `Vehicle.Cabin.Infotainment.Media.Played.Album`과 `Vehicle.Cabin.Infotainment.Media.Volume`은 속도 단위 비트를 재사용하는 예제 매핑이어서 뺐다.
@@ -96,7 +96,7 @@ server/scripts/images.sh push gateway     # 이름을 주면 그것만
 
 - 10ms 틱마다 가속·브레이크·기어로 속도와 모터 출력을 계산하고, 기록과 같은 ID·주기(0x118·0x266 매 틱, 0x257 2틱마다)로 DBC 인코딩한다. 다른 신호는 기록의 첫 프레임 값을 쓰고, 체크섬은 재현하지 않는다.
 - 시각은 틱 번호로 정하므로 같은 조작 파일이면 프레임과 판정이 매번 같다.
-- 기어는 P·R·D 사이를 2 km/h 미만에서만 바꾼다. N은 언제든 들어가 0.5초 머물고, 예제 매핑에 N이 없어 그동안 기어·주차 잠금 신호가 끊긴다.
+- 기어는 P·R·D 사이를 2 km/h 미만에서만 바꾼다. N은 언제든 들어가 0.5초 머문다. N에서는 VSS 표준대로 기어 0, 주차 잠금 false를 보내 P(기어 0, 주차 잠금 true)와 구분한다.
 
 조작 파일은 첫 줄 머리와 바뀌는 틱만 적는다.
 

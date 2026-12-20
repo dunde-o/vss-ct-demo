@@ -11,7 +11,9 @@ server/data/candump-60s.log
   Files: Model3CAN.dbc, mapping/vss_6.0/vss_dbc.json, candump.log
   License: Apache License 2.0 (LICENSES/Apache-2.0-kuksa-can-provider.txt)
   Changes: server/data/candump-60s.log is an excerpt of candump.log
-  (seconds 28 to 88 from the first frame). The other two files are unmodified.
+  (seconds 28 to 88 from the first frame). server/data/vss_dbc.json adds two
+  mapping entries for the DBC gear value N (CurrentGear 0, IsParkLockEngaged
+  false). Model3CAN.dbc is unmodified.
   See server/data/README.md.
 
 server/data/vss_dbc.json
